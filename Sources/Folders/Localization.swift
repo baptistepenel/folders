@@ -22,7 +22,7 @@ private let english: [String: String] = [
     "Documents": "Documents", "Applications": "Applications", "Corbeille": "Trash", "Réseau": "Network",
     "Aller": "Go", "Précédent": "Back", "Suivant": "Forward", "Dossier parent": "Enclosing Folder", "Départ": "Home",
     "Stockage": "Storage", "Stockage (⇧⌘S)": "Storage (⇧⌘S)", "Éjecter": "Eject",
-    "Par icônes": "as Icons", "Par liste": "as List", "Icônes": "Icons", "Liste": "List", "Présentation": "View",
+    "Par icônes": "as Icons", "Par liste": "as List", "Icônes": "Icons", "Liste": "List", "Présentation": "View", "Par colonnes": "as Columns", "Colonnes": "Columns", "Fichiers": "Files", "Analyse en cours…": "Analyzing…",
     "Changer la présentation": "Change the item view", "Grouper": "Group", "Grouper par": "Group By",
     "Grouper les éléments": "Group items",
     "Afficher l'inspecteur": "Show Inspector", "Masquer l'inspecteur": "Hide Inspector",

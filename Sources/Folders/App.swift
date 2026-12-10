@@ -52,6 +52,7 @@ struct FoldersApp: App {
             CommandGroup(after: .toolbar) {
                 Button(tr("Par icônes")) { browser.layout = .grid }.keyboardShortcut("1", modifiers: .command)
                 Button(tr("Par liste")) { browser.layout = .list }.keyboardShortcut("2", modifiers: .command)
+                Button(tr("Par colonnes")) { browser.layout = .columns }.keyboardShortcut("3", modifiers: .command)
                 Divider()
                 Button(showPathBar ? tr("Masquer la barre du chemin") : tr("Afficher la barre du chemin")) { showPathBar.toggle() }
                     .keyboardShortcut("p", modifiers: [.command, .option])

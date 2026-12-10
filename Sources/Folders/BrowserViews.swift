@@ -233,19 +233,11 @@ struct BrowserToolbar: ToolbarContent {
             Picker(tr("Présentation"), selection: $b.layout) {
                 Label(tr("Icônes"), systemImage: "square.grid.2x2").tag(Layout.grid)
                 Label(tr("Liste"), systemImage: "list.bullet").tag(Layout.list)
+                Label(tr("Colonnes"), systemImage: "rectangle.split.3x1").tag(Layout.columns)
             }
             .pickerStyle(.segmented)
             .help(tr("Changer la présentation"))
 
-            Menu {
-                Picker(tr("Grouper par"), selection: $b.grouping) {
-                    ForEach(Grouping.allCases, id: \.self) { Text(tr($0.rawValue)) }
-                }
-                .pickerStyle(.inline)
-            } label: {
-                Label(tr("Grouper"), systemImage: "square.grid.3x1.below.line.grid.1x2")
-            }
-            .help(tr("Grouper les éléments"))
 
             Button { b.showInspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.trailing") }
                 .help(tr("Afficher ou masquer l'inspecteur (⌥⌘I)"))
@@ -306,7 +298,9 @@ struct ContentArea: View {
 
     var body: some View {
         Group {
-            if b.loading && b.items.isEmpty {
+            if b.layout == .columns {
+                ColumnContent()
+            } else if b.loading && b.items.isEmpty {
                 ProgressView().controlSize(.small)
             } else if b.visible.isEmpty {
                 ContentUnavailableView(b.search.isEmpty ? tr("Dossier vide") : L("Aucun résultat pour « \(b.search) »", "No Results for “\(b.search)”"),
@@ -332,29 +326,14 @@ struct GridContent: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 14, pinnedViews: []) {
-            switch b.grouping {
-            case .kind where b.openGroup == nil:
-                if !b.folders.isEmpty {
-                    header(tr("Dossiers"), b.folders.count)
-                    grid { ForEach(b.folders) { FolderTile(item: $0) } }
-                }
-                if !b.kindStacks.isEmpty {
-                    header(tr("Par type"), b.kindStacks.count)
-                    grid {
-                        ForEach(b.kindStacks, id: \.kind) { s in
-                            StackTile(kind: s.kind, count: s.items.count, size: s.items.reduce(0) { $0 + $1.size }) {
-                                b.openGroup = s.kind
-                            }
-                        }
-                    }
-                }
-            case .date:
-                ForEach(b.dateSections) { s in
-                    header(s.title, s.items.count)
-                    grid { ForEach(s.items) { tile($0) } }
-                }
-            default:
-                grid { ForEach(b.visible) { tile($0) } }
+            let files = b.visible.filter { !$0.isBrowsable }
+            if !b.folders.isEmpty {
+                header(tr("Dossiers"), b.folders.count)
+                grid { ForEach(b.folders) { FolderTile(item: $0) } }
+            }
+            if !files.isEmpty {
+                header(tr("Fichiers"), files.count)
+                grid { ForEach(files) { FileTile(item: $0) } }
             }
         }
     }
@@ -643,5 +622,83 @@ struct StatusBar: View {
         }
         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
         .padding(.horizontal, 14).frame(height: 24)
+    }
+}
+
+// MARK: - Columns (Finder-style)
+
+/// One column per level: the current folder, then each folder picked to its right.
+struct ColumnContent: View {
+    @EnvironmentObject var b: Browser
+    @State private var trail: [URL] = []        // folders opened to the right of `current`
+    @State private var picked: [URL: URL] = [:] // highlighted row per column
+
+    var body: some View {
+        let cols = [b.current] + trail
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(Array(cols.enumerated()), id: \.element) { i, dir in
+                        BrowserColumn(dir: dir, picked: picked[dir]) { item in tap(item, column: i, dir: dir) }
+                            .frame(width: 240).id(dir)
+                        Divider()
+                    }
+                }
+            }
+            .onChange(of: trail) { _, t in withAnimation { proxy.scrollTo(t.last ?? b.current, anchor: .trailing) } }
+        }
+        .onChange(of: b.current) { _, _ in trail = []; picked = [:] }
+    }
+
+    private func tap(_ item: FileItem, column i: Int, dir: URL) {
+        if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { b.open(item); return }
+        trail = Array(trail.prefix(i))
+        for k in picked.keys where !([b.current] + trail).contains(k) { picked[k] = nil }
+        picked[dir] = item.url
+        if item.isBrowsable { trail.append(item.url) }
+        b.selection = [item.url]
+    }
+}
+
+struct BrowserColumn: View {
+    @EnvironmentObject var b: Browser
+    let dir: URL
+    let picked: URL?
+    let tap: (FileItem) -> Void
+    @State private var items: [FileItem] = []
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(dir == b.current ? b.visible : items) { item in
+                    let sel = picked == item.url
+                    HStack(spacing: 6) {
+                        FileIcon(item: item, size: 16)
+                        Text(item.name).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        if item.isBrowsable {
+                            Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+                                .foregroundStyle(sel ? .white.opacity(0.85) : .secondary)
+                        }
+                    }
+                    .font(.callout)
+                    .foregroundStyle(sel ? .white : .primary)
+                    .padding(.horizontal, 6).frame(height: 22)
+                    .background(sel ? Color.brand : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .contentShape(Rectangle())
+                    .onTapGesture { tap(item) }
+                    .onDrag { NSItemProvider(object: item.url as NSURL) }
+                    .contextMenu { ItemMenu(item: item) }
+                }
+            }
+            .padding(6)
+        }
+        .task(id: dir) {
+            let d = dir, hidden = b.showHidden
+            let list = await Task.detached(priority: .userInitiated) {
+                d.scheme == "folders-server" ? [] : FileLoader.list(d, showHidden: hidden)
+            }.value
+            items = list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
     }
 }

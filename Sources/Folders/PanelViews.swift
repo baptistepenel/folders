@@ -5,22 +5,27 @@ import AppKit
 
 struct InspectorView: View {
     @EnvironmentObject var b: Browser
-    @State private var confirmTidy = false
     @State private var showAll = false
 
     var body: some View {
         let stats = b.breakdown
         let maxSize = max(stats.first?.size ?? 1, 1)
-        let looseCount = b.items.filter { !$0.isBrowsable }.count
-        let folderCount = b.items.filter(\.isBrowsable).count
+        let looseCount = b.inspectedItems.filter { !$0.isBrowsable }.count
+        let folderCount = b.inspectedItems.filter(\.isBrowsable).count
 
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(b.current.lastPathComponent).font(.title3.weight(.semibold))
+                    Text(b.displayName(b.inspected)).font(.title3.weight(.semibold)).lineLimit(1)
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(b.totalSize > 0 ? b.totalSize.bytes : "—").font(.system(size: 28, weight: .bold))
                         Text(tr("au total")).foregroundStyle(.secondary)
+                    }
+                    if b.analyzing {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text(tr("Analyse en cours…")).foregroundStyle(.secondary)
+                        }
                     }
                     Text(plural(folderCount, "dossier", "dossiers", "folder", "folders") + " · " + plural(looseCount, "fichier en vrac", "fichiers en vrac", "loose file", "loose files")).foregroundStyle(.secondary)
                 }
@@ -62,28 +67,11 @@ struct InspectorView: View {
                         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
                     }
                 }
-
-                if looseCount > 0 {
-                    Button { askTidy(looseCount) } label: {
-                        Text(L("Nettoyer « \(b.title) »…", "Clean Up “\(b.title)”…")).frame(maxWidth: .infinity)
-                    }
-                    .controlSize(.large).buttonStyle(.borderedProminent).tint(Color.brand)
-                }
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollContentBackground(.hidden)
-    }
-
-    /// NSAlert: confirmationDialog inside the inspector doesn't reliably show on macOS.
-    private func askTidy(_ n: Int) {
-        let a = NSAlert()
-        a.messageText = L("Ranger \(n) fichiers en vrac dans des dossiers par type ?", "Sort \(n) loose files into folders by kind?")
-        a.informativeText = tr("Les fichiers vont dans Vidéos, Images, PDF… à l'intérieur de ce dossier. Rien n'est supprimé.")
-        a.addButton(withTitle: tr("Nettoyer"))
-        a.addButton(withTitle: L("Annuler", "Cancel"))
-        if a.runModal() == .alertFirstButtonReturn { b.tidy() }
     }
 
     private func sectionTitle(_ t: String) -> some View {

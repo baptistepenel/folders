@@ -2,8 +2,8 @@ import Foundation
 import SwiftUI
 import AppKit
 
-enum Grouping: String, CaseIterable { case none = "Aucun", kind = "Type", date = "Date" }
-enum Layout: String { case grid, list }
+enum Grouping: String, CaseIterable { case none = "Aucun", date = "Date" }
+enum Layout: String { case grid, list, columns }
 enum Screen: Hashable { case browse, storage }
 
 struct DateSection: Identifiable {
@@ -32,13 +32,15 @@ final class Browser: ObservableObject {
     @Published private(set) var current: URL
     @Published private(set) var items: [FileItem] = [] { didSet { recompute(); recomputeStats() } }
     @Published private(set) var loading = false
-    @Published var grouping: Grouping = .kind { didSet { recompute() } }
-    @Published var layout: Layout = .grid
+    @Published var grouping: Grouping = .none { didSet { recompute() } }
+    @Published var layout: Layout = Layout(rawValue: UserDefaults.standard.string(forKey: "layout") ?? "") ?? .grid {
+        didSet { UserDefaults.standard.set(layout.rawValue, forKey: "layout") }
+    }
     @Published var showInspector = true
     @Published var showHidden = false { didSet { reload() } }
     @Published var screen: Screen = .browse
     @Published var editingPath = false
-    @Published var selection: Set<URL> = []
+    @Published var selection: Set<URL> = [] { didSet { if selection != oldValue { retarget() } } }
     @Published var search = "" { didSet { recompute() } }
     @Published var openGroup: FileKind? = nil { didSet { recompute() } }
     @Published private(set) var folderSizes: [URL: Int64] = [:]
@@ -52,6 +54,14 @@ final class Browser: ObservableObject {
     @Published private(set) var suggestions: [Suggestion] = []
     @Published private(set) var totalSize: Int64 = 0
 
+    // Inspector target: the single selected folder, else the current folder.
+    @Published private(set) var inspected: URL
+    @Published private(set) var analyzing = false
+    private var sizingCurrent = false
+    private var other: (items: [FileItem], sizes: [URL: Int64]) = ([], [:])
+    @Published private(set) var inspectedItems: [FileItem] = []
+    private var analyzeTask: Task<Void, Never>?
+
     private var back: [URL] = []
     private var forward: [URL] = []
     private var loadTask: Task<Void, Never>?
@@ -61,6 +71,7 @@ final class Browser: ObservableObject {
 
     init(start: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) {
         current = start
+        inspected = start
         reload()
     }
 
@@ -108,6 +119,7 @@ final class Browser: ObservableObject {
     private func move(to url: URL) {
         current = url
         openGroup = nil; selection = []; search = ""
+        retarget()
         reload()
     }
 
@@ -142,6 +154,8 @@ final class Browser: ObservableObject {
         let shares = serverShares[current.host ?? ""]
         loadTask?.cancel(); sizeTask?.cancel()
         loading = true
+        sizingCurrent = true
+        if inspected == current { analyzing = true }
         loadTask = Task.detached(priority: .userInitiated) { [weak self] in
             let list = dir.scheme == Browser.serverScheme
                 ? (shares ?? []).compactMap(FileLoader.item(for:))
@@ -160,31 +174,78 @@ final class Browser: ObservableObject {
 
     private func computeFolderSizes() {
         let folders = items.filter(\.isDirectory).map(\.url)
-        guard !folders.isEmpty else { return }
+        let dir = current
         sizeTask = Task.detached(priority: .utility) { [weak self] in
-            var batch: [URL: Int64] = [:]
-            var lastFlush = Date()
-            for f in folders {
-                if Task.isCancelled { return }
-                // Volume roots (NAS shares, disks): read used space instead of walking the whole drive.
-                let v = try? f.resourceValues(forKeys: [.isVolumeKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey])
-                if v?.isVolume == true, let t = v?.volumeTotalCapacity, let a = v?.volumeAvailableCapacity {
-                    batch[f] = Int64(t - a)
-                } else {
-                    batch[f] = FileLoader.deepSize(f)
-                }
-                // Flush at most ~4x/second to avoid re-rendering per folder.
-                if Date().timeIntervalSince(lastFlush) > 0.25 || f == folders.last {
-                    let chunk = batch; batch = [:]; lastFlush = Date()
-                    await MainActor.run { self?.applySizes(chunk) }
-                }
+            await Self.measure(folders) { chunk in self?.applySizes(chunk, for: dir) }
+            if Task.isCancelled { return }
+            await MainActor.run { self?.finishSizing(dir) }
+        }
+    }
+
+    /// Sizes each folder, handing results back in batches (~4x/second).
+    nonisolated static func measure(_ folders: [URL], apply: @escaping @MainActor ([URL: Int64]) -> Void) async {
+        var batch: [URL: Int64] = [:]
+        var lastFlush = Date()
+        for f in folders {
+            if Task.isCancelled { return }
+            // Volume roots (NAS shares, disks): read used space instead of walking the whole drive.
+            let v = try? f.resourceValues(forKeys: [.isVolumeKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey])
+            if v?.isVolume == true, let t = v?.volumeTotalCapacity, let a = v?.volumeAvailableCapacity {
+                batch[f] = Int64(t - a)
+            } else {
+                batch[f] = FileLoader.deepSize(f)
+            }
+            if Date().timeIntervalSince(lastFlush) > 0.25 || f == folders.last {
+                let chunk = batch; batch = [:]; lastFlush = Date()
+                await MainActor.run { apply(chunk) }
             }
         }
     }
 
-    private func applySizes(_ chunk: [URL: Int64]) {
+    private func applySizes(_ chunk: [URL: Int64], for dir: URL) {
+        guard dir == current else { return }
         folderSizes.merge(chunk) { $1 }
         recomputeStats()
+    }
+
+    private func finishSizing(_ dir: URL) {
+        guard dir == current else { return }
+        sizingCurrent = false
+        if inspected == current { analyzing = false }
+    }
+
+    // MARK: Inspector target
+
+    private func retarget() {
+        var target = current
+        if selection.count == 1, let u = selection.first, !isServer(u),
+           (try? u.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])).map({ $0.isDirectory == true && $0.isPackage != true }) == true {
+            target = u
+        }
+        guard target != inspected else { return }
+        inspected = target
+        analyzeTask?.cancel()
+        if target == current {
+            analyzing = sizingCurrent
+            recomputeStats()
+            return
+        }
+        other = ([], [:]); analyzing = true; recomputeStats()
+        let hidden = showHidden
+        analyzeTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let list = FileLoader.list(target, showHidden: hidden)
+            if Task.isCancelled { return }
+            await MainActor.run {
+                guard let self, self.inspected == target else { return }
+                self.other = (list, [:]); self.recomputeStats()
+            }
+            await Self.measure(list.filter(\.isDirectory).map(\.url)) { chunk in
+                guard let self, self.inspected == target else { return }
+                self.other.sizes.merge(chunk) { $1 }; self.recomputeStats()
+            }
+            if Task.isCancelled { return }
+            await MainActor.run { if self?.inspected == target { self?.analyzing = false } }
+        }
     }
 
     private func watch() {
@@ -210,6 +271,9 @@ final class Browser: ObservableObject {
     }
 
     func total(_ list: [FileItem]) -> Int64 { list.reduce(0) { $0 + (size(of: $1) ?? 0) } }
+    private func total(_ list: [FileItem], _ sizes: [URL: Int64]) -> Int64 {
+        list.reduce(0) { $0 + ($1.isDirectory ? sizes[$1.url] ?? 0 : $1.size) }
+    }
 
     // MARK: Derived
 
@@ -226,15 +290,17 @@ final class Browser: ObservableObject {
     }
 
     private func recomputeStats() {
-        totalSize = total(items)
-        var stats = Dictionary(grouping: items.filter { !$0.isBrowsable }, by: \.kind).map {
-            KindStat(label: $0.key.label, color: $0.key.color, size: total($0.value))
+        let (its, sizes) = inspected == current ? (items, folderSizes) : other
+        totalSize = total(its, sizes)
+        var stats = Dictionary(grouping: its.filter { !$0.isBrowsable }, by: \.kind).map {
+            KindStat(label: $0.key.label, color: $0.key.color, size: total($0.value, sizes))
         }
-        stats += items.filter(\.isBrowsable).map {
-            KindStat(label: $0.name, color: FileKind.folder.color, size: folderSizes[$0.url] ?? 0)
+        stats += its.filter(\.isBrowsable).map {
+            KindStat(label: $0.name, color: FileKind.folder.color, size: sizes[$0.url] ?? 0)
         }
         breakdown = stats.filter { $0.size > 0 }.sorted { $0.size > $1.size }
-        suggestions = makeSuggestions()
+        inspectedItems = its
+        suggestions = makeSuggestions(its, sizes)
     }
 
     private static func byDate(_ list: [FileItem]) -> [DateSection] {
@@ -259,7 +325,8 @@ final class Browser: ObservableObject {
         }
     }
 
-    private func makeSuggestions() -> [Suggestion] {
+    private func makeSuggestions(_ items: [FileItem], _ sizes: [URL: Int64]) -> [Suggestion] {
+        func total(_ l: [FileItem]) -> Int64 { self.total(l, sizes) }
         var out: [Suggestion] = []
         let installed = InstalledApps.names
         let dupes = items.filter { $0.kind == .installer }.filter { item in
@@ -290,24 +357,6 @@ final class Browser: ObservableObject {
         }
     }
 
-    /// Moves loose files into subfolders named after their kind. Never deletes.
-    func tidy() {
-        let fm = FileManager.default
-        for item in items where !item.isBrowsable {
-            let dir = current.appendingPathComponent(item.kind.label)
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            var dest = dir.appendingPathComponent(item.name)
-            var n = 2
-            while fm.fileExists(atPath: dest.path) {
-                let stem = item.url.deletingPathExtension().lastPathComponent
-                let ext = item.url.pathExtension
-                dest = dir.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
-                n += 1
-            }
-            try? fm.moveItem(at: item.url, to: dest)
-        }
-        reload()
-    }
 }
 
 /// Installed app names, read once (and refreshed at most every minute).
