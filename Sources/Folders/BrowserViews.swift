@@ -93,7 +93,6 @@ struct MachineFooter: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 10).padding(.vertical, 10)
-        .overlay(alignment: .top) { Divider() }
         .help("Stockage (⇧⌘S)")
         .onAppear { s.readVolume() }
     }
