@@ -35,29 +35,29 @@ struct FoldersApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {}
-            CommandMenu("Aller") {
-                Button("Précédent") { browser.goBack() }.keyboardShortcut("[", modifiers: .command)
-                Button("Suivant") { browser.goForward() }.keyboardShortcut("]", modifiers: .command)
-                Button("Dossier parent") { browser.goUp() }.keyboardShortcut(.upArrow, modifiers: .command)
+            CommandMenu(tr("Aller")) {
+                Button(tr("Précédent")) { browser.goBack() }.keyboardShortcut("[", modifiers: .command)
+                Button(tr("Suivant")) { browser.goForward() }.keyboardShortcut("]", modifiers: .command)
+                Button(tr("Dossier parent")) { browser.goUp() }.keyboardShortcut(.upArrow, modifiers: .command)
                 Divider()
-                Button("Départ") { browser.go(FileManager.default.homeDirectoryForCurrentUser) }
+                Button(tr("Départ")) { browser.go(FileManager.default.homeDirectoryForCurrentUser) }
                     .keyboardShortcut("h", modifiers: [.command, .shift])
-                Button("Téléchargements") { browser.go(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
+                Button(tr("Téléchargements")) { browser.go(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
                     .keyboardShortcut("l", modifiers: [.command, .option])
-                Button("Applications") { browser.go(URL(fileURLWithPath: "/Applications")) }
+                Button(tr("Applications")) { browser.go(URL(fileURLWithPath: "/Applications")) }
                     .keyboardShortcut("a", modifiers: [.command, .shift])
                 Divider()
-                Button("Stockage") { browser.screen = .storage }.keyboardShortcut("s", modifiers: [.command, .shift])
+                Button(tr("Stockage")) { browser.screen = .storage }.keyboardShortcut("s", modifiers: [.command, .shift])
             }
             CommandGroup(after: .toolbar) {
-                Button("Par icônes") { browser.layout = .grid }.keyboardShortcut("1", modifiers: .command)
-                Button("Par liste") { browser.layout = .list }.keyboardShortcut("2", modifiers: .command)
+                Button(tr("Par icônes")) { browser.layout = .grid }.keyboardShortcut("1", modifiers: .command)
+                Button(tr("Par liste")) { browser.layout = .list }.keyboardShortcut("2", modifiers: .command)
                 Divider()
-                Button(showPathBar ? "Masquer la barre du chemin" : "Afficher la barre du chemin") { showPathBar.toggle() }
+                Button(showPathBar ? tr("Masquer la barre du chemin") : tr("Afficher la barre du chemin")) { showPathBar.toggle() }
                     .keyboardShortcut("p", modifiers: [.command, .option])
-                Button(browser.showInspector ? "Masquer l'inspecteur" : "Afficher l'inspecteur") { browser.showInspector.toggle() }
+                Button(browser.showInspector ? tr("Masquer l'inspecteur") : tr("Afficher l'inspecteur")) { browser.showInspector.toggle() }
                     .keyboardShortcut("i", modifiers: [.command, .option])
-                Button(browser.showHidden ? "Masquer les fichiers cachés" : "Afficher les fichiers cachés") { browser.showHidden.toggle() }
+                Button(browser.showHidden ? tr("Masquer les fichiers cachés") : tr("Afficher les fichiers cachés")) { browser.showHidden.toggle() }
                     .keyboardShortcut(".", modifiers: [.command, .shift])
             }
         }
@@ -107,7 +107,7 @@ struct BrowserScreen: View {
         )
         .animation(.snappy(duration: 0.15), value: b.editingPath)
         .navigationTitle(b.title)
-        .searchable(text: $b.search, placement: .toolbar, prompt: "Rechercher dans « \(b.title) »")
+        .searchable(text: $b.search, placement: .toolbar, prompt: L("Rechercher dans « \(b.title) »", "Search “\(b.title)”"))
         .toolbar { BrowserToolbar() }
         .inspector(isPresented: $b.showInspector) {
             InspectorView().inspectorColumnWidth(min: 260, ideal: 290, max: 360)

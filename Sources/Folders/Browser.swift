@@ -216,13 +216,13 @@ final class Browser: ObservableObject {
         let cal = Calendar.current
         let thisYear = cal.component(.year, from: .now)
         func bucket(_ d: Date) -> (Int, String) {
-            if cal.isDateInToday(d) { return (0, "Aujourd'hui") }
-            if cal.isDateInYesterday(d) { return (1, "Hier") }
+            if cal.isDateInToday(d) { return (0, tr("Aujourd'hui")) }
+            if cal.isDateInYesterday(d) { return (1, tr("Hier")) }
             let days = cal.dateComponents([.day], from: d, to: .now).day ?? 0
-            if days < 7 { return (2, "7 jours précédents") }
-            if days < 30 { return (3, "30 jours précédents") }
+            if days < 7 { return (2, tr("7 jours précédents")) }
+            if days < 30 { return (3, tr("30 jours précédents")) }
             let y = cal.component(.year, from: d)
-            if y == thisYear { return (4, "Plus tôt cette année") }
+            if y == thisYear { return (4, tr("Plus tôt cette année")) }
             return (5 + thisYear - y, String(y))
         }
         var titles: [Int: String] = [:]
@@ -243,16 +243,16 @@ final class Browser: ObservableObject {
         }
         if !dupes.isEmpty {
             out.append(Suggestion(
-                title: "\(dupes.count) installeur\(dupes.count > 1 ? "s" : "") · \(total(dupes).bytes)",
-                detail: dupes.count == 1 ? "\(dupes[0].name) est déjà installée." : "Ces apps sont déjà installées.",
+                title: plural(dupes.count, "installeur", "installeurs", "installer", "installers") + " · \(total(dupes).bytes)",
+                detail: dupes.count == 1 ? L("\(dupes[0].name) est déjà installée.", "\(dupes[0].name) is already installed.") : "Ces apps sont déjà installées.",
                 urls: dupes.map(\.url)))
         }
         let cutoff = Date.now.addingTimeInterval(-90 * 86400)
         let old = items.filter { !$0.isDirectory && $0.size > 200_000_000 && $0.modified < cutoff }
         if !old.isEmpty {
             out.append(Suggestion(
-                title: "\(old.count) gros fichier\(old.count > 1 ? "s" : "") · \(total(old).bytes)",
-                detail: "Plus de 200 Mo, pas ouvert depuis 3 mois.", urls: old.map(\.url)))
+                title: plural(old.count, "gros fichier", "gros fichiers", "large file", "large files") + " · \(total(old).bytes)",
+                detail: tr("Plus de 200 Mo, pas ouvert depuis 3 mois."), urls: old.map(\.url)))
         }
         return out
     }

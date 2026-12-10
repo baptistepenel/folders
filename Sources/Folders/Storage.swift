@@ -58,7 +58,7 @@ final class StorageModel: ObservableObject {
             let name = String(decoding: data.prefix { $0 != 0 }, as: UTF8.self)
             return String(name.split(separator: "(").first ?? Substring(name)).trimmingCharacters(in: .whitespaces)
         }
-        return Host.current().localizedName ?? "Ce Mac"
+        return Host.current().localizedName ?? tr("Ce Mac")
     }()
 
     func readVolume() {
@@ -104,19 +104,19 @@ final class StorageModel: ObservableObject {
         }()
 
         return [
-            StorageBucket(id: "dev", title: "Caches développeur", detail: "Xcode, simulateurs, npm, Homebrew… Recréés au besoin.",
+            StorageBucket(id: "dev", title: tr("Caches développeur"), detail: tr("Xcode, simulateurs, npm, Homebrew… Recréés au besoin."),
                           verdict: .safe, size: sum(devTargets), targets: devTargets),
-            StorageBucket(id: "caches", title: "Caches des apps", detail: "Fichiers temporaires pour charger plus vite. Recréés au besoin.",
+            StorageBucket(id: "caches", title: tr("Caches des apps"), detail: tr("Fichiers temporaires pour charger plus vite. Recréés au besoin."),
                           verdict: .safe, size: sum(cacheTargets), targets: cacheTargets),
-            StorageBucket(id: "support", title: "Restes d'apps supprimées", detail: "Données, réglages et autorisations d'apps désinstallées.",
+            StorageBucket(id: "support", title: tr("Restes d'apps supprimées"), detail: tr("Données, réglages et autorisations d'apps désinstallées."),
                           verdict: .review, size: LeftoverScanner.scan().reduce(0) { $0 + $1.size }),
-            StorageBucket(id: "logs", title: "Journaux", detail: "Fichiers de diagnostic que personne ne lit.",
+            StorageBucket(id: "logs", title: tr("Journaux"), detail: tr("Fichiers de diagnostic que personne ne lit."),
                           verdict: .safe, size: sum(logTargets), targets: logTargets),
-            StorageBucket(id: "trash", title: "Corbeille", detail: "Déjà supprimé, mais prend encore de la place.",
+            StorageBucket(id: "trash", title: tr("Corbeille"), detail: tr("Déjà supprimé, mais prend encore de la place."),
                           verdict: .review, size: sum(trash)),
-            StorageBucket(id: "purgeable", title: "Espace purgeable", detail: "macOS le libère tout seul quand il en a besoin.",
+            StorageBucket(id: "purgeable", title: tr("Espace purgeable"), detail: tr("macOS le libère tout seul quand il en a besoin."),
                           verdict: .auto, size: purgeable),
-            StorageBucket(id: "swap", title: "Fichiers d'échange", detail: "Mémoire virtuelle. Diminue après un redémarrage.",
+            StorageBucket(id: "swap", title: tr("Fichiers d'échange"), detail: tr("Mémoire virtuelle. Diminue après un redémarrage."),
                           verdict: .restart, size: swap),
         ].filter { $0.size > 0 }.sorted { $0.size > $1.size }
     }

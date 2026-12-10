@@ -36,11 +36,16 @@ cat > $APP/Contents/Info.plist <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>fr</string></array>
+  <key>CFBundleAllowMixedLocalizations</key><true/>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSAccentColorName</key><string>AccentColor</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>Folders asks Finder to empty the Trash.</string>
 </dict></plist>
 PLIST
+# Declare French + English so system text (menus, folder names like "Téléchargements") follows the Mac's language
+mkdir -p $APP/Contents/Resources/en.lproj $APP/Contents/Resources/fr.lproj
 codesign --force --sign - $APP
 echo "Built $(pwd)/$APP"

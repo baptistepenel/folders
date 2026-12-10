@@ -5,39 +5,59 @@ import AppKit
 
 struct SidebarView: View {
     @EnvironmentObject var b: Browser
+    @StateObject private var vols = VolumeList()
     private let fm = FileManager.default
+    private var home: URL { fm.homeDirectoryForCurrentUser }
 
     private var favorites: [(String, String, URL)] {
-        let home = fm.homeDirectoryForCurrentUser
-        return [
-            (home.lastPathComponent, "house", home),
-            ("Applications", "square.grid.3x3", URL(fileURLWithPath: "/Applications")),
-            ("Bureau", "menubar.dock.rectangle", home.appendingPathComponent("Desktop")),
-            ("Documents", "doc", home.appendingPathComponent("Documents")),
-            ("Téléchargements", "arrow.down.circle", home.appendingPathComponent("Downloads")),
+        [
+            (tr("Applications"), "square.grid.3x3", URL(fileURLWithPath: "/Applications")),
+            (tr("Bureau"), "menubar.dock.rectangle", home.appendingPathComponent("Desktop")),
+            (tr("Documents"), "doc", home.appendingPathComponent("Documents")),
+            (tr("Téléchargements"), "arrow.down.circle", home.appendingPathComponent("Downloads")),
         ]
     }
 
-    private var volumes: [URL] {
-        (fm.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) ?? [])
-            .filter { $0.path != "/" }
+    private var iCloud: URL? {
+        let u = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+        return fm.fileExists(atPath: u.path) ? u : nil
     }
+
+    private func isActive(_ u: URL) -> Bool { b.screen == .browse && b.current == u && b.openGroup == nil }
 
     var body: some View {
         List {
-            Section("Favoris") {
+            Section(tr("Favoris")) {
                 ForEach(favorites, id: \.2) { name, icon, url in
-                    SidebarRow(title: name, icon: icon, active: b.screen == .browse && b.current == url && b.openGroup == nil) { b.go(url) }
+                    SidebarRow(title: name, icon: icon, active: isActive(url)) { b.go(url) }
                 }
             }
-            Section("Emplacements") {
-                SidebarRow(title: "Macintosh HD", icon: "internaldrive",
-                           active: b.screen == .browse && b.current.path == "/") { b.go(URL(fileURLWithPath: "/")) }
-                ForEach(volumes, id: \.self) { v in
-                    SidebarRow(title: v.lastPathComponent, icon: "externaldrive", active: b.screen == .browse && b.current == v) { b.go(v) }
+            Section(tr("Emplacements")) {
+                if let iCloud {
+                    SidebarRow(title: "iCloud Drive", icon: "icloud", active: isActive(iCloud)) { b.go(iCloud) }
                 }
-                SidebarRow(title: "Corbeille", icon: "trash", active: b.screen == .browse && b.current.lastPathComponent == ".Trash") {
-                    b.go(fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash"))
+                SidebarRow(title: home.lastPathComponent, icon: "house", active: isActive(home)) { b.go(home) }
+                SidebarRow(title: "Macintosh HD", icon: "internaldrive", active: isActive(URL(fileURLWithPath: "/"))) {
+                    b.go(URL(fileURLWithPath: "/"))
+                }
+                ForEach(vols.local, id: \.self) { v in
+                    SidebarRow(title: v.lastPathComponent, icon: "externaldrive", active: isActive(v),
+                               eject: { vols.eject([v]) }) { b.go(v) }
+                }
+                // Network servers, with their shares nested underneath (like Finder).
+                ForEach(vols.servers) { server in
+                    SidebarRow(title: server.name, icon: "server.rack", active: false,
+                               expanded: vols.isOpen(server.name), eject: { vols.eject(server.shares) }) {
+                        vols.toggle(server.name)
+                    }
+                    if vols.isOpen(server.name) {
+                        ForEach(server.shares, id: \.self) { share in
+                            SidebarRow(title: share.lastPathComponent, icon: "folder", active: isActive(share), indent: true) { b.go(share) }
+                        }
+                    }
+                }
+                SidebarRow(title: tr("Corbeille"), icon: "trash", active: isActive(home.appendingPathComponent(".Trash"))) {
+                    b.go(home.appendingPathComponent(".Trash"))
                 }
             }
         }
@@ -46,26 +66,96 @@ struct SidebarView: View {
     }
 }
 
+struct NetworkServer: Identifiable {
+    var id: String { name }
+    let name: String
+    let shares: [URL]
+}
+
+/// Mounted volumes, refreshed when something is mounted or ejected.
+@MainActor
+final class VolumeList: ObservableObject {
+    @Published var local: [URL] = []
+    @Published var servers: [NetworkServer] = []
+    @Published private var open: Set<String> = []
+    private var observers: [NSObjectProtocol] = []
+
+    init() {
+        refresh()
+        let nc = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
+            observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            })
+        }
+    }
+
+    func isOpen(_ server: String) -> Bool { !open.contains("closed:" + server) }
+    func toggle(_ server: String) {
+        let k = "closed:" + server
+        withAnimation(.snappy(duration: 0.2)) { if open.contains(k) { open.remove(k) } else { open.insert(k) } }
+    }
+
+    func refresh() {
+        let keys: [URLResourceKey] = [.volumeIsLocalKey, .volumeURLForRemountingKey, .volumeIsBrowsableKey]
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
+        var loc: [URL] = []
+        var byServer: [String: [URL]] = [:]
+        for u in urls where u.path != "/" {
+            let v = try? u.resourceValues(forKeys: Set(keys))
+            if v?.volumeIsLocal == false {
+                // smb://NAS-ECROSNES._smb._tcp.local/Public → "NAS-ECROSNES"
+                let host = v?.volumeURLForRemounting?.host ?? u.lastPathComponent
+                let name = host.components(separatedBy: ".").first ?? host
+                byServer[name, default: []].append(u)
+            } else {
+                loc.append(u)
+            }
+        }
+        local = loc
+        servers = byServer.keys.sorted().map { NetworkServer(name: $0, shares: byServer[$0]!.sorted { $0.lastPathComponent < $1.lastPathComponent }) }
+    }
+
+    func eject(_ urls: [URL]) {
+        for u in urls { try? NSWorkspace.shared.unmountAndEjectDevice(at: u) }
+        refresh()
+    }
+}
+
 /// Native-looking sidebar row with a violet selection instead of the system blue.
 struct SidebarRow: View {
     let title: String
     let icon: String
     let active: Bool
+    var expanded: Bool? = nil
+    var indent = false
+    var eject: (() -> Void)? = nil
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Label {
-                Text(title).lineLimit(1)
-            } icon: {
-                Image(systemName: icon).foregroundStyle(Color.brand)
+        HStack(spacing: 0) {
+            Button(action: action) {
+                Label {
+                    Text(title).lineLimit(1)
+                } icon: {
+                    Image(systemName: icon).foregroundStyle(Color.brand)
+                }
+                .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(active ? Color.brandSoft : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            if let expanded {
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .padding(.trailing, eject == nil ? 0 : 6)
+            }
+            if let eject {
+                Button(action: eject) { Image(systemName: "eject.fill").font(.caption) }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary).help(tr("Éjecter"))
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.leading, indent ? 22 : 8).padding(.trailing, 8).padding(.vertical, 3)
+        .background(active ? Color.brandSoft : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
     }
 }
@@ -84,7 +174,7 @@ struct MachineFooter: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(s.machineName).font(.callout.weight(.medium)).lineLimit(1)
                     Bar(fraction: s.total > 0 ? Double(s.used) / Double(s.total) : 0, color: .brand, height: 4)
-                    Text("\(s.free.bytes) libres").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    Text(L("\(s.free.bytes) libres", "\(s.free.bytes) free")).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
             .padding(10)
@@ -93,7 +183,7 @@ struct MachineFooter: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 10).padding(.vertical, 10)
-        .help("Stockage (⇧⌘S)")
+        .help(tr("Stockage (⇧⌘S)"))
         .onAppear { s.readVolume() }
     }
 }
@@ -106,33 +196,33 @@ struct BrowserToolbar: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             ControlGroup {
-                Button { b.goBack() } label: { Label("Précédent", systemImage: "chevron.left") }
+                Button { b.goBack() } label: { Label(tr("Précédent"), systemImage: "chevron.left") }
                     .disabled(!b.canGoBack)
-                Button { b.goForward() } label: { Label("Suivant", systemImage: "chevron.right") }
+                Button { b.goForward() } label: { Label(tr("Suivant"), systemImage: "chevron.right") }
                     .disabled(!b.canGoForward)
             }
             .controlGroupStyle(.navigation)
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Picker("Présentation", selection: $b.layout) {
-                Label("Icônes", systemImage: "square.grid.2x2").tag(Layout.grid)
-                Label("Liste", systemImage: "list.bullet").tag(Layout.list)
+            Picker(tr("Présentation"), selection: $b.layout) {
+                Label(tr("Icônes"), systemImage: "square.grid.2x2").tag(Layout.grid)
+                Label(tr("Liste"), systemImage: "list.bullet").tag(Layout.list)
             }
             .pickerStyle(.segmented)
-            .help("Changer la présentation")
+            .help(tr("Changer la présentation"))
 
             Menu {
-                Picker("Grouper par", selection: $b.grouping) {
-                    ForEach(Grouping.allCases, id: \.self) { Text($0.rawValue) }
+                Picker(tr("Grouper par"), selection: $b.grouping) {
+                    ForEach(Grouping.allCases, id: \.self) { Text(tr($0.rawValue)) }
                 }
                 .pickerStyle(.inline)
             } label: {
-                Label("Grouper", systemImage: "square.grid.3x1.below.line.grid.1x2")
+                Label(tr("Grouper"), systemImage: "square.grid.3x1.below.line.grid.1x2")
             }
-            .help("Grouper les éléments")
+            .help(tr("Grouper les éléments"))
 
             Button { b.showInspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.trailing") }
-                .help("Afficher ou masquer l'inspecteur (⌥⌘I)")
+                .help(tr("Afficher ou masquer l'inspecteur (⌥⌘I)"))
         }
     }
 }
@@ -148,7 +238,7 @@ struct PathBar: View {
         HStack(spacing: 3) {
             if b.editingPath {
                 Image(systemName: "folder").foregroundStyle(Color.brand)
-                TextField("Aller au dossier", text: $typed)
+                TextField(tr("Aller au dossier"), text: $typed)
                     .textFieldStyle(.plain).font(.callout.monospaced())
                     .focused($focused)
                     .onSubmit { b.goToTyped(typed); b.editingPath = false }
@@ -174,7 +264,7 @@ struct PathBar: View {
                     Text(g.label).fontWeight(.semibold)
                 }
                 Spacer(minLength: 12)
-                Text("⌘L pour taper un chemin").font(.caption).foregroundStyle(.tertiary)
+                Text(tr("⌘L pour taper un chemin")).font(.caption).foregroundStyle(.tertiary)
             }
         }
         .font(.callout)
@@ -193,7 +283,7 @@ struct ContentArea: View {
             if b.loading && b.items.isEmpty {
                 ProgressView().controlSize(.small)
             } else if b.visible.isEmpty {
-                ContentUnavailableView(b.search.isEmpty ? "Dossier vide" : "Aucun résultat pour « \(b.search) »",
+                ContentUnavailableView(b.search.isEmpty ? tr("Dossier vide") : L("Aucun résultat pour « \(b.search) »", "No Results for “\(b.search)”"),
                                        systemImage: b.search.isEmpty ? "folder" : "magnifyingglass")
             } else if b.layout == .list {
                 ListContent()
@@ -219,11 +309,11 @@ struct GridContent: View {
             switch b.grouping {
             case .kind where b.openGroup == nil:
                 if !b.folders.isEmpty {
-                    header("Dossiers", b.folders.count)
+                    header(tr("Dossiers"), b.folders.count)
                     grid { ForEach(b.folders) { FolderTile(item: $0) } }
                 }
                 if !b.kindStacks.isEmpty {
-                    header("Par type", b.kindStacks.count)
+                    header(tr("Par type"), b.kindStacks.count)
                     grid {
                         ForEach(b.kindStacks, id: \.kind) { s in
                             StackTile(kind: s.kind, count: s.items.count, size: s.items.reduce(0) { $0 + $1.size }) {
@@ -330,7 +420,7 @@ struct FolderTile: View {
         let sel = b.selection.contains(item.url)
         VStack(spacing: 7) {
             FolderShape(color: FileKind.folder.color, symbol: "folder",
-                        top: "\(item.childCount ?? 0) élément\((item.childCount ?? 0) > 1 ? "s" : "")",
+                        top: plural(item.childCount ?? 0, "élément", "éléments", "item", "items"),
                         bottom: b.folderSizes[item.url]?.bytes ?? "—")
                 .padding(4)
                 .background(sel ? Color.brandSoft.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -348,7 +438,7 @@ struct StackTile: View {
 
     var body: some View {
         VStack(spacing: 7) {
-            FolderShape(color: kind.color, symbol: kind.symbol, top: "\(count) fichier\(count > 1 ? "s" : "")", bottom: size.bytes)
+            FolderShape(color: kind.color, symbol: kind.symbol, top: plural(count, "fichier", "fichiers", "file", "files"), bottom: size.bytes)
                 .padding(4)
             TileLabel(text: kind.label, selected: false)
         }
@@ -410,14 +500,14 @@ struct ItemMenu: View {
     private var targets: [URL] { b.selection.contains(item.url) ? Array(b.selection) : [item.url] }
 
     var body: some View {
-        Button("Ouvrir") { b.open(item) }
-        Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting(targets) }
-        Button("Copier le chemin") {
+        Button(tr("Ouvrir")) { b.open(item) }
+        Button(tr("Afficher dans le Finder")) { NSWorkspace.shared.activateFileViewerSelecting(targets) }
+        Button(tr("Copier le chemin")) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(targets.map(\.path).joined(separator: "\n"), forType: .string)
         }
         Divider()
-        Button("Mettre à la corbeille") { b.trash(targets) }
+        Button(tr("Mettre à la corbeille")) { b.trash(targets) }
     }
 }
 
@@ -444,10 +534,10 @@ struct ListContent: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                head("Nom", .name).frame(maxWidth: .infinity, alignment: .leading)
-                head("Date de modification", .date).frame(width: 170, alignment: .leading)
-                head("Taille", .size).frame(width: 80, alignment: .trailing)
-                head("Type", .kind).frame(width: 100, alignment: .leading).padding(.leading, 16)
+                head(tr("Nom"), .name).frame(maxWidth: .infinity, alignment: .leading)
+                head(tr("Date de modification"), .date).frame(width: 170, alignment: .leading)
+                head(tr("Taille"), .size).frame(width: 80, alignment: .trailing)
+                head(tr("Type"), .kind).frame(width: 100, alignment: .leading).padding(.leading, 16)
             }
             .padding(.horizontal, 14).frame(height: 26)
             .overlay(alignment: .bottom) { Divider() }
@@ -516,9 +606,9 @@ struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Text("\(b.visible.count) élément\(b.visible.count > 1 ? "s" : "")")
-            if !b.selection.isEmpty { Text("· \(b.selection.count) sélectionné\(b.selection.count > 1 ? "s" : "")") }
-            Text("· \(s.free.bytes) disponibles")
+            Text(plural(b.visible.count, "élément", "éléments", "item", "items"))
+            if !b.selection.isEmpty { Text("· " + plural(b.selection.count, "sélectionné", "sélectionnés", "selected", "selected")) }
+            Text(L("· \(s.free.bytes) disponibles", "· \(s.free.bytes) available"))
             Spacer()
             if b.loading { ProgressView().controlSize(.mini) }
         }

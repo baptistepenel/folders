@@ -25,10 +25,10 @@ enum PlaceKind: String {
     var consequence: String {
         switch self {
         case .support, .container, .groupContainer:
-            "Comptes, projets, historique. Perdus si vous réinstallez l'app."
-        case .prefs: "Vos réglages. L'app repartira de zéro si vous la réinstallez."
-        case .caches, .web, .logs, .savedState: "Sans risque : rien d'important."
-        case .launchAgent: "Tâche de fond qui tente encore de se lancer. À supprimer."
+            tr("Comptes, projets, historique. Perdus si vous réinstallez l'app.")
+        case .prefs: tr("Vos réglages. L'app repartira de zéro si vous la réinstallez.")
+        case .caches, .web, .logs, .savedState: tr("Sans risque : rien d'important.")
+        case .launchAgent: tr("Tâche de fond qui tente encore de se lancer. À supprimer.")
         }
     }
 }
@@ -227,14 +227,14 @@ enum LeftoverScanner {
     // MARK: Privacy (TCC) — readable with Full Disk Access
 
     private static let serviceNames: [String: String] = [
-        "kTCCServiceCamera": "Caméra", "kTCCServiceMicrophone": "Micro",
-        "kTCCServiceScreenCapture": "Enregistrement de l'écran", "kTCCServiceAccessibility": "Accessibilité",
-        "kTCCServiceSystemPolicyAllFiles": "Accès complet au disque", "kTCCServiceAppleEvents": "Automatisation",
-        "kTCCServiceListenEvent": "Surveillance de la saisie", "kTCCServicePostEvent": "Contrôle de l'ordinateur",
-        "kTCCServiceSystemPolicyDesktopFolder": "Dossier Bureau", "kTCCServiceSystemPolicyDocumentsFolder": "Dossier Documents",
-        "kTCCServiceSystemPolicyDownloadsFolder": "Dossier Téléchargements", "kTCCServicePhotos": "Photos",
-        "kTCCServiceAddressBook": "Contacts", "kTCCServiceCalendar": "Calendrier", "kTCCServiceReminders": "Rappels",
-        "kTCCServiceLiveFilesProvider": "Fournisseur de fichiers", "kTCCServiceBluetoothAlways": "Bluetooth",
+        "kTCCServiceCamera": tr("Caméra"), "kTCCServiceMicrophone": tr("Micro"),
+        "kTCCServiceScreenCapture": tr("Enregistrement de l'écran"), "kTCCServiceAccessibility": tr("Accessibilité"),
+        "kTCCServiceSystemPolicyAllFiles": tr("Accès complet au disque"), "kTCCServiceAppleEvents": tr("Automatisation"),
+        "kTCCServiceListenEvent": tr("Surveillance de la saisie"), "kTCCServicePostEvent": tr("Contrôle de l'ordinateur"),
+        "kTCCServiceSystemPolicyDesktopFolder": tr("Dossier Bureau"), "kTCCServiceSystemPolicyDocumentsFolder": tr("Dossier Documents"),
+        "kTCCServiceSystemPolicyDownloadsFolder": tr("Dossier Téléchargements"), "kTCCServicePhotos": tr("Photos"),
+        "kTCCServiceAddressBook": tr("Contacts"), "kTCCServiceCalendar": tr("Calendrier"), "kTCCServiceReminders": tr("Rappels"),
+        "kTCCServiceLiveFilesProvider": tr("Fournisseur de fichiers"), "kTCCServiceBluetoothAlways": tr("Bluetooth"),
     ]
 
     static func tccGrants() -> [(String, String)] {
@@ -309,12 +309,12 @@ struct LeftoversSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Restes d'apps supprimées").font(.title2.weight(.semibold))
-                Text("Quand on met une app à la corbeille, macOS garde ses données, ses réglages et ses autorisations. Voici ce qui traîne encore.")
+                Text(tr("Restes d'apps supprimées")).font(.title2.weight(.semibold))
+                Text(tr("Quand on met une app à la corbeille, macOS garde ses données, ses réglages et ses autorisations. Voici ce qui traîne encore."))
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 14) {
-                    legend("person.crop.circle.badge.exclamationmark", .orange, "Contient vos données : perdues si vous réinstallez l'app")
-                    legend("hand.raised", Color.brand, "Autorisation encore active dans Confidentialité")
+                    legend("person.crop.circle.badge.exclamationmark", .orange, tr("Contient vos données : perdues si vous réinstallez l'app"))
+                    legend("hand.raised", Color.brand, tr("Autorisation encore active dans Confidentialité"))
                 }
                 .font(.caption).padding(.top, 4)
             }
@@ -322,10 +322,10 @@ struct LeftoversSheet: View {
             Divider()
 
             if m.scanning {
-                VStack(spacing: 10) { ProgressView(); Text("Recherche des restes…").foregroundStyle(.secondary) }
+                VStack(spacing: 10) { ProgressView(); Text(tr("Recherche des restes…")).foregroundStyle(.secondary) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if m.items.isEmpty {
-                ContentUnavailableView("Rien à nettoyer", systemImage: "checkmark.seal", description: Text("Aucun reste d'app désinstallée."))
+                ContentUnavailableView(tr("Rien à nettoyer"), systemImage: "checkmark.seal", description: Text(tr("Aucun reste d'app désinstallée.")))
             } else {
                 List {
                     ForEach(m.items) { item in row(item) }
@@ -335,26 +335,26 @@ struct LeftoversSheet: View {
 
             Divider()
             HStack {
-                Button(m.picked.count == m.items.count ? "Tout désélectionner" : "Tout sélectionner") {
+                Button(m.picked.count == m.items.count ? tr("Tout désélectionner") : tr("Tout sélectionner")) {
                     m.picked = m.picked.count == m.items.count ? [] : Set(m.items.map(\.id))
                 }
                 .disabled(m.items.isEmpty)
-                Text("\(m.picked.count) sélectionné\(m.picked.count > 1 ? "s" : "") · \(m.pickedSize.bytes)")
+                Text(plural(m.picked.count, "sélectionné", "sélectionnés", "selected", "selected") + " · \(m.pickedSize.bytes)")
                     .foregroundStyle(.secondary).monospacedDigit()
                 if let e = m.error { Text(e).foregroundStyle(.red).font(.caption) }
                 Spacer()
-                Button("Fermer") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Mettre à la corbeille") { confirm = true }
+                Button(tr("Fermer")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(tr("Mettre à la corbeille")) { confirm = true }
                     .buttonStyle(.borderedProminent).disabled(m.picked.isEmpty)
             }
             .padding(16)
         }
         .frame(width: 720, height: 600)
         .onAppear { m.scan() }
-        .confirmationDialog("Nettoyer \(m.picked.count) app\(m.picked.count > 1 ? "s" : "") ?", isPresented: $confirm) {
-            Button("Mettre à la corbeille") { m.removePicked() }
+        .confirmationDialog(L("Nettoyer \(m.picked.count) app\(m.picked.count > 1 ? "s" : "") ?", "Clean up \(m.picked.count) app\(m.picked.count == 1 ? "" : "s")?"), isPresented: $confirm) {
+            Button(tr("Mettre à la corbeille")) { m.removePicked() }
         } message: {
-            Text("Les fichiers vont dans la Corbeille : vous pouvez les récupérer tant qu'elle n'est pas vidée. Les autorisations de Confidentialité seront retirées.")
+            Text(tr("Les fichiers vont dans la Corbeille : vous pouvez les récupérer tant qu'elle n'est pas vidée. Les autorisations de Confidentialité seront retirées."))
         }
     }
 
@@ -376,11 +376,11 @@ struct LeftoversSheet: View {
                         Text(item.name).font(.body.weight(.medium))
                         if item.holdsUserData {
                             Image(systemName: "person.crop.circle.badge.exclamationmark").foregroundStyle(.orange)
-                                .help("Contient vos données : comptes, projets, réglages. Perdus si vous réinstallez l'app.")
+                                .help(tr("Contient vos données : comptes, projets, réglages. Perdus si vous réinstallez l'app."))
                         }
                         if !item.permissions.isEmpty {
                             Image(systemName: "hand.raised").foregroundStyle(Color.brand)
-                                .help("Autorisations encore actives : \(item.permissions.joined(separator: ", "))")
+                                .help(L("Autorisations encore actives : ", "Permissions still granted: ") + item.permissions.joined(separator: ", "))
                         }
                     }
                     Text(summary(item)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -397,8 +397,8 @@ struct LeftoversSheet: View {
                     ForEach(item.places) { p in
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(p.kind.rawValue).font(.caption.weight(.medium))
-                                Text(p.kind.consequence).font(.caption).foregroundStyle(.secondary)
+                                Text(tr(p.kind.rawValue)).font(.caption.weight(.medium))
+                                Text(tr(p.kind.consequence)).font(.caption).foregroundStyle(.secondary)
                                 Text(p.url.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))
                                     .font(.caption2.monospaced()).foregroundStyle(.tertiary).textSelection(.enabled)
                             }
@@ -407,13 +407,13 @@ struct LeftoversSheet: View {
                             Button { NSWorkspace.shared.activateFileViewerSelecting([p.url]) } label: {
                                 Image(systemName: "magnifyingglass")
                             }
-                            .buttonStyle(.borderless).help("Afficher dans le Finder")
+                            .buttonStyle(.borderless).help(tr("Afficher dans le Finder"))
                         }
                     }
                     if !item.permissions.isEmpty {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("Confidentialité et sécurité").font(.caption.weight(.medium))
-                            Text("Toujours autorisée : \(item.permissions.joined(separator: ", ")). Ces autorisations seront retirées.")
+                            Text(tr("Confidentialité et sécurité")).font(.caption.weight(.medium))
+                            Text(L("Toujours autorisée : ", "Still allowed: ") + item.permissions.joined(separator: ", ") + L(". Ces autorisations seront retirées.", ". These permissions will be revoked."))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -431,10 +431,10 @@ struct LeftoversSheet: View {
     }
 
     private func summary(_ item: Leftover) -> String {
-        var parts = Set(item.places.map(\.kind.rawValue)).sorted()
-        if !item.permissions.isEmpty { parts.append("\(item.permissions.count) autorisation\(item.permissions.count > 1 ? "s" : "")") }
+        var parts = Set(item.places.map { tr($0.kind.rawValue) }).sorted()
+        if !item.permissions.isEmpty { parts.append(plural(item.permissions.count, "autorisation", "autorisations", "permission", "permissions")) }
         var s = parts.joined(separator: " · ")
-        if let d = item.lastUsed { s += " · modifié " + d.formatted(.relative(presentation: .named)) }
+        if let d = item.lastUsed { s += L(" · modifié ", " · modified ") + d.formatted(.relative(presentation: .named)) }
         return s
     }
 }

@@ -20,13 +20,13 @@ struct InspectorView: View {
                     Text(b.current.lastPathComponent).font(.title3.weight(.semibold))
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(b.totalSize.bytes).font(.system(size: 28, weight: .bold))
-                        Text("au total").foregroundStyle(.secondary)
+                        Text(tr("au total")).foregroundStyle(.secondary)
                     }
-                    Text("\(folderCount) dossier\(folderCount > 1 ? "s" : "") · \(looseCount) fichier\(looseCount > 1 ? "s" : "") en vrac").foregroundStyle(.secondary)
+                    Text(plural(folderCount, "dossier", "dossiers", "folder", "folders") + " · " + plural(looseCount, "fichier en vrac", "fichiers en vrac", "loose file", "loose files")).foregroundStyle(.secondary)
                 }
 
                 if !stats.isEmpty {
-                    sectionTitle("Ce qui prend de la place")
+                    sectionTitle(tr("Ce qui prend de la place"))
                     VStack(spacing: 12) {
                         ForEach(showAll ? stats : Array(stats.prefix(5))) { s in
                             VStack(spacing: 5) {
@@ -40,7 +40,7 @@ struct InspectorView: View {
                             }
                         }
                         if stats.count > 5 {
-                            Button(showAll ? "Afficher moins" : "et \(stats.count - 5) autres") { showAll.toggle() }
+                            Button(showAll ? tr("Afficher moins") : L("et \(stats.count - 5) autres", "and \(stats.count - 5) more")) { showAll.toggle() }
                                 .buttonStyle(.plain).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -48,14 +48,14 @@ struct InspectorView: View {
 
                 let sugg = b.suggestions
                 if !sugg.isEmpty {
-                    sectionTitle("Suggestions")
+                    sectionTitle(tr("Suggestions"))
                     ForEach(sugg) { s in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(s.title).font(.headline)
                             Text(s.detail).foregroundStyle(.secondary).font(.callout)
                             HStack {
-                                Button("Mettre à la corbeille") { b.trash(s.urls) }
-                                Button("Afficher") { b.selection = Set(s.urls) }.buttonStyle(.borderless)
+                                Button(tr("Mettre à la corbeille")) { b.trash(s.urls) }
+                                Button(tr("Afficher")) { b.selection = Set(s.urls) }.buttonStyle(.borderless)
                             }
                         }
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -65,13 +65,13 @@ struct InspectorView: View {
 
                 if looseCount > 0 {
                     Button { confirmTidy = true } label: {
-                        Text("Ranger « \(b.title) »…").frame(maxWidth: .infinity)
+                        Text(L("Nettoyer « \(b.title) »…", "Clean Up “\(b.title)”…")).frame(maxWidth: .infinity)
                     }
                     .controlSize(.large).buttonStyle(.borderedProminent).tint(Color.brand)
-                    .confirmationDialog("Ranger \(looseCount) fichiers en vrac dans des dossiers par type ?", isPresented: $confirmTidy) {
-                        Button("Ranger") { b.tidy() }
+                    .confirmationDialog(L("Ranger \(looseCount) fichiers en vrac dans des dossiers par type ?", "Sort \(looseCount) loose files into folders by kind?"), isPresented: $confirmTidy) {
+                        Button(tr("Nettoyer")) { b.tidy() }
                     } message: {
-                        Text("Les fichiers vont dans Vidéos, Images, PDF… à l'intérieur de ce dossier. Rien n'est supprimé.")
+                        Text(tr("Les fichiers vont dans Vidéos, Images, PDF… à l'intérieur de ce dossier. Rien n'est supprimé."))
                     }
                 }
             }
@@ -125,17 +125,17 @@ struct StorageView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .navigationTitle(s.machineName)
-        .navigationSubtitle("\(s.free.bytes) disponibles sur \(s.total.bytes)")
+        .navigationSubtitle(L("\(s.free.bytes) disponibles sur \(s.total.bytes)", "\(s.free.bytes) available of \(s.total.bytes)"))
         .onAppear { if s.buckets.isEmpty { s.scan() } }
         .toolbar {
             Button { s.scan() } label: { Image(systemName: "arrow.clockwise") }.disabled(s.scanning)
         }
-        .confirmationDialog(pending.map { "Mettre \($0.size.bytes) de \($0.title.lowercased()) à la corbeille ?" } ?? "",
+        .confirmationDialog(pending.map { L("Mettre \($0.size.bytes) de \($0.title.lowercased()) à la corbeille ?", "Move \($0.size.bytes) of \($0.title.lowercased()) to the Trash?") } ?? "",
                             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
-            Button("Mettre à la corbeille") { if let p = pending { s.clear(p) }; pending = nil }
-        } message: { Text("Les apps recréent ces fichiers quand elles en ont besoin. Récupérables dans la Corbeille.") }
-        .confirmationDialog("Vider la corbeille ? C'est définitif.", isPresented: $confirmEmptyTrash) {
-            Button("Vider la corbeille", role: .destructive) { s.emptyTrash() }
+            Button(tr("Mettre à la corbeille")) { if let p = pending { s.clear(p) }; pending = nil }
+        } message: { Text(tr("Les apps recréent ces fichiers quand elles en ont besoin. Récupérables dans la Corbeille.")) }
+        .confirmationDialog(tr("Vider la corbeille ? C'est définitif."), isPresented: $confirmEmptyTrash) {
+            Button(tr("Vider la corbeille"), role: .destructive) { s.emptyTrash() }
         }
         .sheet(isPresented: $showLeftovers, onDismiss: { s.scan() }) { LeftoversSheet() }
     }
@@ -143,9 +143,9 @@ struct StorageView: View {
     private var fdaBanner: some View {
         HStack {
             Image(systemName: "lock.shield").foregroundStyle(.orange)
-            Text("Autorisez l'accès complet au disque pour des chiffres exacts.")
+            Text(tr("Autorisez l'accès complet au disque pour des chiffres exacts."))
             Spacer()
-            Button("Ouvrir les Réglages") {
+            Button(tr("Ouvrir les Réglages")) {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
             }
         }
@@ -156,9 +156,9 @@ struct StorageView: View {
         let accounted = s.buckets.reduce(0) { $0 + $1.size }
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Stockage").font(.headline)
+                Text(tr("Stockage")).font(.headline)
                 Spacer()
-                Text("\(s.used.bytes) of \(s.total.bytes) used").foregroundStyle(.secondary)
+                Text(L("\(s.used.bytes) utilisés sur \(s.total.bytes)", "\(s.used.bytes) of \(s.total.bytes) used")).foregroundStyle(.secondary)
             }
             GeometryReader { g in
                 HStack(spacing: 2) {
@@ -171,9 +171,9 @@ struct StorageView: View {
             }
             .frame(height: 14)
             HStack(spacing: 18) {
-                legend(Color.primary.opacity(0.75), "Vos fichiers et apps", s.used - accounted)
-                legend(.brand, "Données système cachées", accounted)
-                legend(Color.secondary.opacity(0.3), "Libre", s.free)
+                legend(Color.primary.opacity(0.75), tr("Vos fichiers et apps"), s.used - accounted)
+                legend(.brand, tr("Données système cachées"), accounted)
+                legend(Color.secondary.opacity(0.3), tr("Libre"), s.free)
             }
             .font(.callout)
         }
@@ -193,18 +193,18 @@ struct StorageView: View {
         let maxSize = max(s.buckets.first?.size ?? 1, 1)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Ce qu'il y a vraiment dedans").foregroundStyle(Color.brand)
+                Text(tr("Ce qu'il y a vraiment dedans")).foregroundStyle(Color.brand)
                 Spacer()
-                if s.scanning { ProgressView().controlSize(.small); Text("Analyse…").foregroundStyle(.secondary) }
+                if s.scanning { ProgressView().controlSize(.small); Text(tr("Analyse…")).foregroundStyle(.secondary) }
             }
             .padding(.bottom, 14)
 
             if !s.snapshots.isEmpty {
                 Divider()
-                row(title: "Instantanés locaux",
-                    detail: "\(s.snapshots.count) sauvegarde\(s.snapshots.count > 1 ? "s" : "") Time Machine gardée\(s.snapshots.count > 1 ? "s" : "") sur le Mac jusqu'à ce qu'il manque de place.",
+                row(title: tr("Instantanés locaux"),
+                    detail: L("\(s.snapshots.count) sauvegarde\(s.snapshots.count > 1 ? "s" : "") Time Machine gardée\(s.snapshots.count > 1 ? "s" : "") sur le Mac jusqu'à ce qu'il manque de place.", "\(s.snapshots.count) Time Machine snapshot\(s.snapshots.count == 1 ? "" : "s") kept on your Mac until it needs the room."),
                     fraction: nil, color: .brand, size: nil) {
-                    Button("Alléger") { s.thinSnapshots() }.buttonStyle(Pill(tint: .brand, filled: true))
+                    Button(tr("Alléger")) { s.thinSnapshots() }.buttonStyle(Pill(tint: .brand, filled: true))
                 }
             }
 
@@ -214,13 +214,13 @@ struct StorageView: View {
                     color: bk.verdict == .safe ? .brand : .brand.opacity(0.4), size: bk.size) {
                     switch bk.verdict {
                     case .safe:
-                        Button(bk.verdict.rawValue) { pending = bk }.buttonStyle(Pill(tint: .brand, filled: true))
+                        Button(tr(bk.verdict.rawValue)) { pending = bk }.buttonStyle(Pill(tint: .brand, filled: true))
                     case .review:
-                        Button(bk.verdict.rawValue) {
+                        Button(tr(bk.verdict.rawValue)) {
                             if bk.id == "trash" { confirmEmptyTrash = true } else { showLeftovers = true }
                         }.buttonStyle(Pill(tint: .primary, filled: false))
                     case .auto, .restart:
-                        Text(bk.verdict.rawValue).modifier(PillLabel(tint: .secondary, filled: false))
+                        Text(tr(bk.verdict.rawValue)).modifier(PillLabel(tint: .secondary, filled: false))
                     }
                 }
             }
@@ -244,7 +244,7 @@ struct StorageView: View {
     private var footer: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(s.reclaimable.bytes).font(.system(size: 44, weight: .regular, design: .serif))
-            Text("supprimables sans risque, envoyés à la Corbeille pour pouvoir annuler.").foregroundStyle(.secondary)
+            Text(tr("supprimables sans risque, envoyés à la Corbeille pour pouvoir annuler.")).foregroundStyle(.secondary)
             Spacer()
             if let e = s.lastError { Text(e).foregroundStyle(.red).font(.caption) }
         }
