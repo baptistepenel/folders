@@ -47,5 +47,14 @@ cat > $APP/Contents/Info.plist <<PLIST
 PLIST
 # Declare French + English so system text (menus, folder names like "Téléchargements") follows the Mac's language
 mkdir -p $APP/Contents/Resources/en.lproj $APP/Contents/Resources/fr.lproj
-codesign --force --sign - $APP
+# Sign with a stable identity when one exists (e.g. the "Apple Development" cert Xcode creates).
+# macOS ties permissions like Full Disk Access to the signature: an ad-hoc signature changes on every
+# build, so permissions would be asked again each time. Override with SIGN_ID="..." if needed.
+SIGN_ID=${SIGN_ID:-$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development|Developer ID Application/ {print $2; exit}')}
+if [[ -n "$SIGN_ID" ]]; then
+  codesign --force --deep --sign "$SIGN_ID" $APP
+else
+  echo "No signing identity found: ad-hoc signing (permissions will be asked again after each build)."
+  codesign --force --sign - $APP
+fi
 echo "Built $(pwd)/$APP"

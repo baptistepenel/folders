@@ -44,16 +44,12 @@ struct SidebarView: View {
                     SidebarRow(title: v.lastPathComponent, icon: "externaldrive", active: isActive(v),
                                eject: { vols.eject([v]) }) { b.go(v) }
                 }
-                // Network servers, with their shares nested underneath (like Finder).
+                // Network servers: one row per server; its shares open in the main view.
                 ForEach(vols.servers) { server in
-                    SidebarRow(title: server.name, icon: "server.rack", active: false,
-                               expanded: vols.isOpen(server.name), eject: { vols.eject(server.shares) }) {
-                        vols.toggle(server.name)
-                    }
-                    if vols.isOpen(server.name) {
-                        ForEach(server.shares, id: \.self) { share in
-                            SidebarRow(title: share.lastPathComponent, icon: "folder", active: isActive(share), indent: true) { b.go(share) }
-                        }
+                    SidebarRow(title: server.name, icon: "server.rack",
+                               active: isActive(Browser.serverURL(server.name)),
+                               eject: { vols.eject(server.shares) }) {
+                        b.openServer(server.name, shares: server.shares)
                     }
                 }
                 SidebarRow(title: tr("Corbeille"), icon: "trash", active: isActive(home.appendingPathComponent(".Trash"))) {

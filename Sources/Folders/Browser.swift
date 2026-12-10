@@ -68,8 +68,22 @@ final class Browser: ObservableObject {
     var canGoForward: Bool { !forward.isEmpty }
     var title: String { openGroup?.label ?? displayName(current) }
 
+    // MARK: Network servers (virtual folder listing the server's mounted shares)
+
+    static let serverScheme = "folders-server"
+    private(set) var serverShares: [String: [URL]] = [:]
+
+    static func serverURL(_ name: String) -> URL { URL(string: "\(serverScheme)://\(name)")! }
+    func isServer(_ u: URL) -> Bool { u.scheme == Self.serverScheme }
+
+    func openServer(_ name: String, shares: [URL]) {
+        serverShares[name] = shares
+        go(Self.serverURL(name))
+    }
+
     func displayName(_ u: URL) -> String {
-        u.path == "/" ? "Macintosh HD" : FileManager.default.displayName(atPath: u.path)
+        if isServer(u) { return u.host ?? "" }
+        return u.path == "/" ? "Macintosh HD" : FileManager.default.displayName(atPath: u.path)
     }
 
     // MARK: Navigation
@@ -89,7 +103,7 @@ final class Browser: ObservableObject {
         guard let u = forward.popLast() else { return }
         back.append(current); move(to: u)
     }
-    func goUp() { if current.path != "/" { go(current.deletingLastPathComponent()) } }
+    func goUp() { if !isServer(current), current.path != "/" { go(current.deletingLastPathComponent()) } }
 
     private func move(to url: URL) {
         current = url
@@ -114,6 +128,7 @@ final class Browser: ObservableObject {
     }
 
     var pathComponents: [URL] {
+        if isServer(current) { return [current] }
         var out: [URL] = []; var u = current
         while u.path != "/" { out.insert(u, at: 0); u = u.deletingLastPathComponent() }
         out.insert(URL(fileURLWithPath: "/"), at: 0)
@@ -124,10 +139,13 @@ final class Browser: ObservableObject {
 
     func reload() {
         let dir = current, hidden = showHidden
+        let shares = serverShares[current.host ?? ""]
         loadTask?.cancel(); sizeTask?.cancel()
         loading = true
         loadTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let list = FileLoader.list(dir, showHidden: hidden)
+            let list = dir.scheme == Browser.serverScheme
+                ? (shares ?? []).compactMap(FileLoader.item(for:))
+                : FileLoader.list(dir, showHidden: hidden)
             if Task.isCancelled { return }
             await MainActor.run {
                 guard let self, self.current == dir else { return }
@@ -165,6 +183,7 @@ final class Browser: ObservableObject {
 
     private func watch() {
         watcher?.cancel()
+        guard !isServer(current) else { return }
         let fd = Darwin.open(current.path, O_EVTONLY)
         guard fd >= 0 else { return }
         let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
