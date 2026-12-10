@@ -166,7 +166,13 @@ final class Browser: ObservableObject {
             var lastFlush = Date()
             for f in folders {
                 if Task.isCancelled { return }
-                batch[f] = FileLoader.deepSize(f)
+                // Volume roots (NAS shares, disks): read used space instead of walking the whole drive.
+                let v = try? f.resourceValues(forKeys: [.isVolumeKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey])
+                if v?.isVolume == true, let t = v?.volumeTotalCapacity, let a = v?.volumeAvailableCapacity {
+                    batch[f] = Int64(t - a)
+                } else {
+                    batch[f] = FileLoader.deepSize(f)
+                }
                 // Flush at most ~4x/second to avoid re-rendering per folder.
                 if Date().timeIntervalSince(lastFlush) > 0.25 || f == folders.last {
                     let chunk = batch; batch = [:]; lastFlush = Date()

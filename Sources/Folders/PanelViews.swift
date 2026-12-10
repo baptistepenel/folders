@@ -19,7 +19,7 @@ struct InspectorView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(b.current.lastPathComponent).font(.title3.weight(.semibold))
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(b.totalSize.bytes).font(.system(size: 28, weight: .bold))
+                        Text(b.totalSize > 0 ? b.totalSize.bytes : "—").font(.system(size: 28, weight: .bold))
                         Text(tr("au total")).foregroundStyle(.secondary)
                     }
                     Text(plural(folderCount, "dossier", "dossiers", "folder", "folders") + " · " + plural(looseCount, "fichier en vrac", "fichiers en vrac", "loose file", "loose files")).foregroundStyle(.secondary)
@@ -76,8 +76,9 @@ struct InspectorView: View {
                 }
             }
             .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(.background.secondary)
+        .scrollContentBackground(.hidden)
     }
 
     private func sectionTitle(_ t: String) -> some View {

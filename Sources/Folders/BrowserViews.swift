@@ -6,59 +6,87 @@ import AppKit
 struct SidebarView: View {
     @EnvironmentObject var b: Browser
     @StateObject private var vols = VolumeList()
+    @AppStorage("sidebar.favorites.open") private var favoritesOpen = true
+    @AppStorage("sidebar.locations.open") private var locationsOpen = true
     private let fm = FileManager.default
     private var home: URL { fm.homeDirectoryForCurrentUser }
 
+    /// Finder's defaults, plus ~/Developer and Pictures when they exist.
     private var favorites: [(String, String, URL)] {
-        [
+        var list: [(String, String, URL)] = [
             (tr("Applications"), "square.grid.3x3", URL(fileURLWithPath: "/Applications")),
             (tr("Bureau"), "menubar.dock.rectangle", home.appendingPathComponent("Desktop")),
             (tr("Documents"), "doc", home.appendingPathComponent("Documents")),
-            (tr("Téléchargements"), "arrow.down.circle", home.appendingPathComponent("Downloads")),
         ]
-    }
-
-    private var iCloud: URL? {
-        let u = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
-        return fm.fileExists(atPath: u.path) ? u : nil
+        let dev = home.appendingPathComponent("Developer")
+        if fm.fileExists(atPath: dev.path) { list.append(("Developer", "hammer", dev)) }
+        let pics = home.appendingPathComponent("Pictures")
+        list.append((b.displayName(pics), "photo", pics))
+        list.append((tr("Téléchargements"), "arrow.down.circle", home.appendingPathComponent("Downloads")))
+        return list
     }
 
     private func isActive(_ u: URL) -> Bool { b.screen == .browse && b.current == u && b.openGroup == nil }
 
     var body: some View {
-        List {
-            Section(tr("Favoris")) {
-                ForEach(favorites, id: \.2) { name, icon, url in
-                    SidebarRow(title: name, icon: icon, active: isActive(url)) { b.go(url) }
-                }
-            }
-            Section(tr("Emplacements")) {
-                if let iCloud {
-                    SidebarRow(title: "iCloud Drive", icon: "icloud", active: isActive(iCloud)) { b.go(iCloud) }
-                }
-                SidebarRow(title: home.lastPathComponent, icon: "house", active: isActive(home)) { b.go(home) }
-                SidebarRow(title: "Macintosh HD", icon: "internaldrive", active: isActive(URL(fileURLWithPath: "/"))) {
-                    b.go(URL(fileURLWithPath: "/"))
-                }
-                ForEach(vols.local, id: \.self) { v in
-                    SidebarRow(title: v.lastPathComponent, icon: "externaldrive", active: isActive(v),
-                               eject: { vols.eject([v]) }) { b.go(v) }
-                }
-                // Network servers: one row per server; its shares open in the main view.
-                ForEach(vols.servers) { server in
-                    SidebarRow(title: server.name, icon: "server.rack",
-                               active: isActive(Browser.serverURL(server.name)),
-                               eject: { vols.eject(server.shares) }) {
-                        b.openServer(server.name, shares: server.shares)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 1) {
+                SidebarHeader(title: tr("Favoris"), open: $favoritesOpen)
+                if favoritesOpen {
+                    ForEach(favorites, id: \.2) { name, icon, url in
+                        SidebarRow(title: name, icon: icon, active: isActive(url)) { b.go(url) }
                     }
                 }
-                SidebarRow(title: tr("Corbeille"), icon: "trash", active: isActive(home.appendingPathComponent(".Trash"))) {
-                    b.go(home.appendingPathComponent(".Trash"))
+
+                SidebarHeader(title: tr("Emplacements"), open: $locationsOpen).padding(.top, 10)
+                if locationsOpen {
+                    SidebarRow(title: home.lastPathComponent, icon: "house", active: isActive(home)) { b.go(home) }
+                    SidebarRow(title: "Macintosh HD", icon: "internaldrive", active: isActive(URL(fileURLWithPath: "/"))) {
+                        b.go(URL(fileURLWithPath: "/"))
+                    }
+                    ForEach(vols.local, id: \.self) { v in
+                        SidebarRow(title: v.lastPathComponent, icon: "externaldrive", active: isActive(v),
+                                   eject: { vols.eject([v]) }) { b.go(v) }
+                    }
+                    ForEach(vols.servers) { server in
+                        SidebarRow(title: server.name, icon: "server.rack",
+                                   active: isActive(Browser.serverURL(server.name)),
+                                   eject: { vols.eject(server.shares) }) {
+                            b.openServer(server.name, shares: server.shares)
+                        }
+                    }
+                    SidebarRow(title: tr("Corbeille"), icon: "trash", active: isActive(home.appendingPathComponent(".Trash"))) {
+                        b.go(home.appendingPathComponent(".Trash"))
+                    }
                 }
             }
+            .padding(.horizontal, 10).padding(.vertical, 8)
         }
-        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
         .safeAreaInset(edge: .bottom, spacing: 0) { MachineFooter() }
+    }
+}
+
+/// Section title; click anywhere on it to fold the section (Finder shows the chevron on hover).
+struct SidebarHeader: View {
+    let title: String
+    @Binding var open: Bool
+    @State private var hover = false
+
+    var body: some View {
+        Button { withAnimation(.snappy(duration: 0.2)) { open.toggle() } } label: {
+            HStack {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(open ? 0 : -90))
+                    .opacity(hover || !open ? 1 : 0)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
     }
 }
 
@@ -134,7 +162,7 @@ struct SidebarRow: View {
                 Label {
                     Text(title).lineLimit(1)
                 } icon: {
-                    Image(systemName: icon).foregroundStyle(Color.brand)
+                    Image(systemName: icon).foregroundStyle(Color.brand).frame(width: 18)
                 }
                 .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
                 .contentShape(Rectangle())
@@ -150,9 +178,8 @@ struct SidebarRow: View {
                     .buttonStyle(.borderless).foregroundStyle(.secondary).help(tr("Éjecter"))
             }
         }
-        .padding(.leading, indent ? 22 : 8).padding(.trailing, 8).padding(.vertical, 3)
+        .padding(.horizontal, 8).padding(.vertical, 4)
         .background(active ? Color.brandSoft : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
     }
 }
 
@@ -173,12 +200,12 @@ struct MachineFooter: View {
                     Text(L("\(s.free.bytes) libres", "\(s.free.bytes) free")).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
-            .padding(10)
+            .padding(.horizontal, 8).padding(.vertical, 10)
             .background(active ? Color.brandSoft : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 10).padding(.vertical, 10)
+        .padding(.horizontal, 10).padding(.vertical, 8)
         .help(tr("Stockage (⇧⌘S)"))
         .onAppear { s.readVolume() }
     }
