@@ -7,23 +7,46 @@ struct FoldersApp: App {
     @StateObject private var browser = Browser()
     @StateObject private var storage = StorageModel()
 
+    init() {
+        // `Folders --export-icon out.png` renders the app icon and exits (used by build-app.sh).
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--export-icon"), i + 1 < args.count {
+            MainActor.assumeIsolated { AppIconView.export(to: args[i + 1]) }
+            exit(0)
+        }
+    }
+
     var body: some Scene {
         WindowGroup("Folders") {
             RootView()
                 .environmentObject(browser)
                 .environmentObject(storage)
-                .frame(minWidth: 960, minHeight: 600)
+                .tint(.brand)
+                .frame(minWidth: 900, minHeight: 560)
         }
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified)
         .commands {
-            CommandGroup(after: .toolbar) {
+            CommandGroup(replacing: .newItem) {}
+            CommandMenu("Go") {
                 Button("Back") { browser.goBack() }.keyboardShortcut("[", modifiers: .command)
                 Button("Forward") { browser.goForward() }.keyboardShortcut("]", modifiers: .command)
                 Button("Enclosing Folder") { browser.goUp() }.keyboardShortcut(.upArrow, modifiers: .command)
                 Divider()
+                Button("Home") { browser.go(FileManager.default.homeDirectoryForCurrentUser) }
+                    .keyboardShortcut("h", modifiers: [.command, .shift])
+                Button("Downloads") { browser.go(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
+                    .keyboardShortcut("l", modifiers: [.command, .option])
+                Button("Applications") { browser.go(URL(fileURLWithPath: "/Applications")) }
+                    .keyboardShortcut("a", modifiers: [.command, .shift])
+                Divider()
+                Button("Storage") { browser.screen = .storage }.keyboardShortcut("s", modifiers: [.command, .shift])
+            }
+            CommandGroup(after: .toolbar) {
                 Button("as Icons") { browser.layout = .grid }.keyboardShortcut("1", modifiers: .command)
                 Button("as List") { browser.layout = .list }.keyboardShortcut("2", modifiers: .command)
-                Button("Toggle Inspector") { browser.showInspector.toggle() }.keyboardShortcut("i", modifiers: [.command, .option])
+                Divider()
+                Button(browser.showInspector ? "Hide Inspector" : "Show Inspector") { browser.showInspector.toggle() }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
                 Button(browser.showHidden ? "Hide Hidden Files" : "Show Hidden Files") { browser.showHidden.toggle() }
                     .keyboardShortcut(".", modifiers: [.command, .shift])
             }
@@ -33,7 +56,6 @@ struct FoldersApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
-        // Needed when launched via `swift run` (no bundle) to get a dock icon and focus.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -46,28 +68,32 @@ struct RootView: View {
     var body: some View {
         NavigationSplitView {
             SidebarView()
-                .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
+                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 280)
         } detail: {
             switch b.screen {
-            case .browse:
-                HStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        PathBar()
-                        Divider()
-                        ContentArea()
-                        Divider()
-                        StatusBar()
-                    }
-                    if b.showInspector {
-                        Divider()
-                        InspectorView().frame(width: 300)
-                    }
-                }
-                .toolbar { BrowserToolbar() }
-                .navigationTitle(b.openGroup?.label ?? b.current.lastPathComponent)
-            case .storage:
-                StorageView().navigationTitle("Free Up Space")
+            case .browse: BrowserScreen()
+            case .storage: StorageView()
             }
+        }
+    }
+}
+
+struct BrowserScreen: View {
+    @EnvironmentObject var b: Browser
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PathBar()
+            Divider()
+            ContentArea()
+            Divider()
+            StatusBar()
+        }
+        .navigationTitle(b.title)
+        .searchable(text: $b.search, placement: .toolbar, prompt: "Search \(b.title)")
+        .toolbar { BrowserToolbar() }
+        .inspector(isPresented: $b.showInspector) {
+            InspectorView().inspectorColumnWidth(min: 260, ideal: 290, max: 360)
         }
     }
 }

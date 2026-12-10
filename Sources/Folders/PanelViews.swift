@@ -67,7 +67,7 @@ struct InspectorView: View {
                     Button { confirmTidy = true } label: {
                         Text("Tidy \(b.current.lastPathComponent)…").frame(maxWidth: .infinity)
                     }
-                    .controlSize(.large).buttonStyle(.borderedProminent).tint(.indigo)
+                    .controlSize(.large).buttonStyle(.borderedProminent).tint(Color.brand)
                     .confirmationDialog("Sort \(looseCount) loose files into folders by kind?", isPresented: $confirmTidy) {
                         Button("Tidy") { b.tidy() }
                     } message: {
@@ -122,6 +122,9 @@ struct StorageView: View {
             .background(.background.secondary, in: RoundedRectangle(cornerRadius: 18))
             .padding(24)
         }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .navigationTitle(s.machineName)
+        .navigationSubtitle("\(s.free.bytes) available of \(s.total.bytes)")
         .onAppear { if s.buckets.isEmpty { s.scan() } }
         .toolbar {
             Button { s.scan() } label: { Image(systemName: "arrow.clockwise") }.disabled(s.scanning)
@@ -152,7 +155,7 @@ struct StorageView: View {
         let accounted = s.buckets.reduce(0) { $0 + $1.size }
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("This Mac").foregroundStyle(.secondary)
+                Text("Storage").font(.headline)
                 Spacer()
                 Text("\(s.used.bytes) of \(s.total.bytes) used").foregroundStyle(.secondary)
             }
@@ -160,7 +163,7 @@ struct StorageView: View {
                 HStack(spacing: 2) {
                     Rectangle().fill(Color.primary.opacity(0.75))
                         .frame(width: g.size.width * frac(s.used - accounted))
-                    Rectangle().fill(.indigo).frame(width: g.size.width * frac(accounted))
+                    Rectangle().fill(Color.brand).frame(width: g.size.width * frac(accounted))
                     Rectangle().fill(.quaternary)
                 }
                 .clipShape(Capsule())
@@ -168,7 +171,7 @@ struct StorageView: View {
             .frame(height: 14)
             HStack(spacing: 18) {
                 legend(Color.primary.opacity(0.75), "Your files & apps", s.used - accounted)
-                legend(.indigo, "Hidden system data", accounted)
+                legend(.brand, "Hidden system data", accounted)
                 legend(Color.secondary.opacity(0.3), "Free", s.free)
             }
             .font(.callout)
@@ -189,7 +192,7 @@ struct StorageView: View {
         let maxSize = max(s.buckets.first?.size ?? 1, 1)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("What's really in there").foregroundStyle(.indigo)
+                Text("What's really in there").foregroundStyle(Color.brand)
                 Spacer()
                 if s.scanning { ProgressView().controlSize(.small); Text("Scanning…").foregroundStyle(.secondary) }
             }
@@ -199,18 +202,18 @@ struct StorageView: View {
                 Divider()
                 row(title: "Local snapshots",
                     detail: "\(s.snapshots.count) Time Machine snapshot\(s.snapshots.count > 1 ? "s" : "") kept on your Mac until it needs the room.",
-                    fraction: nil, color: .indigo, size: nil) {
-                    Button("Thin now") { s.thinSnapshots() }.buttonStyle(Pill(tint: .indigo, filled: true))
+                    fraction: nil, color: .brand, size: nil) {
+                    Button("Thin now") { s.thinSnapshots() }.buttonStyle(Pill(tint: .brand, filled: true))
                 }
             }
 
             ForEach(s.buckets) { bk in
                 Divider()
                 row(title: bk.title, detail: bk.detail, fraction: Double(bk.size) / Double(maxSize),
-                    color: bk.verdict == .safe ? .indigo : .indigo.opacity(0.4), size: bk.size) {
+                    color: bk.verdict == .safe ? .brand : .brand.opacity(0.4), size: bk.size) {
                     switch bk.verdict {
                     case .safe:
-                        Button(bk.verdict.rawValue) { pending = bk }.buttonStyle(Pill(tint: .indigo, filled: true))
+                        Button(bk.verdict.rawValue) { pending = bk }.buttonStyle(Pill(tint: .brand, filled: true))
                     case .review:
                         Button(bk.verdict.rawValue) {
                             if bk.id == "trash" { confirmEmptyTrash = true } else { reviewing = bk }

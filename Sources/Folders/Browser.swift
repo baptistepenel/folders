@@ -7,7 +7,7 @@ enum Layout: String { case grid, list }
 enum Screen: Hashable { case browse, storage }
 
 struct DateSection: Identifiable {
-    let id: String
+    let id: Int
     let title: String
     let items: [FileItem]
 }
@@ -20,38 +20,56 @@ struct KindStat: Identifiable {
 }
 
 struct Suggestion: Identifiable {
-    let id = UUID()
+    var id: String { title }
     let title: String
     let detail: String
     let urls: [URL]
 }
 
+/// All derived state is computed once per change, never inside `body`.
 @MainActor
 final class Browser: ObservableObject {
     @Published private(set) var current: URL
-    @Published private(set) var items: [FileItem] = []
-    @Published var grouping: Grouping = .kind
+    @Published private(set) var items: [FileItem] = [] { didSet { recompute(); recomputeStats() } }
+    @Published private(set) var loading = false
+    @Published var grouping: Grouping = .kind { didSet { recompute() } }
     @Published var layout: Layout = .grid
     @Published var showInspector = true
     @Published var showHidden = false { didSet { reload() } }
     @Published var screen: Screen = .browse
     @Published var selection: Set<URL> = []
-    @Published var search = ""
-    @Published var folderSizes: [URL: Int64] = [:]
-    @Published var openGroup: FileKind? = nil   // drill into a "By kind" stack
+    @Published var search = "" { didSet { recompute() } }
+    @Published var openGroup: FileKind? = nil { didSet { recompute() } }
+    @Published private(set) var folderSizes: [URL: Int64] = [:]
+
+    // Derived
+    @Published private(set) var visible: [FileItem] = []
+    @Published private(set) var folders: [FileItem] = []
+    @Published private(set) var kindStacks: [(kind: FileKind, items: [FileItem])] = []
+    @Published private(set) var dateSections: [DateSection] = []
+    @Published private(set) var breakdown: [KindStat] = []
+    @Published private(set) var suggestions: [Suggestion] = []
+    @Published private(set) var totalSize: Int64 = 0
 
     private var back: [URL] = []
     private var forward: [URL] = []
+    private var loadTask: Task<Void, Never>?
     private var sizeTask: Task<Void, Never>?
     private var watcher: DispatchSourceFileSystemObject?
+    private var watchDebounce: DispatchWorkItem?
 
     init(start: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) {
         current = start
         reload()
     }
 
-    var canGoBack: Bool { !back.isEmpty }
+    var canGoBack: Bool { !back.isEmpty || openGroup != nil }
     var canGoForward: Bool { !forward.isEmpty }
+    var title: String { openGroup?.label ?? displayName(current) }
+
+    func displayName(_ u: URL) -> String {
+        u.path == "/" ? "Macintosh HD" : FileManager.default.displayName(atPath: u.path)
+    }
 
     // MARK: Navigation
 
@@ -59,31 +77,39 @@ final class Browser: ObservableObject {
         screen = .browse
         guard url != current else { openGroup = nil; return }
         back.append(current); forward.removeAll()
-        current = url; openGroup = nil; selection = []; search = ""
-        reload()
+        move(to: url)
     }
     func goBack() {
         if openGroup != nil { openGroup = nil; return }
         guard let u = back.popLast() else { return }
-        forward.append(current); current = u; reload()
+        forward.append(current); move(to: u)
     }
     func goForward() {
         guard let u = forward.popLast() else { return }
-        back.append(current); current = u; reload()
+        back.append(current); move(to: u)
     }
-    func goUp() { go(current.deletingLastPathComponent()) }
+    func goUp() { if current.path != "/" { go(current.deletingLastPathComponent()) } }
+
+    private func move(to url: URL) {
+        current = url
+        openGroup = nil; selection = []; search = ""
+        reload()
+    }
 
     func open(_ item: FileItem) {
         if item.isBrowsable { go(item.url) } else { NSWorkspace.shared.open(item.url) }
     }
 
+    func openSelection() {
+        for u in selection { if let i = items.first(where: { $0.url == u }) { open(i) } }
+    }
+
     func goToTyped(_ text: String) {
         let path = (text as NSString).expandingTildeInPath
         var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: path, isDirectory: &isDir) {
-            let u = URL(fileURLWithPath: path)
-            if isDir.boolValue { go(u) } else { go(u.deletingLastPathComponent()); selection = [u] }
-        } else { NSSound.beep() }
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else { NSSound.beep(); return }
+        let u = URL(fileURLWithPath: path)
+        if isDir.boolValue { go(u) } else { go(u.deletingLastPathComponent()); selection = [u] }
     }
 
     var pathComponents: [URL] {
@@ -93,25 +119,47 @@ final class Browser: ObservableObject {
         return out
     }
 
-    // MARK: Loading
+    // MARK: Loading (off the main thread)
 
     func reload() {
-        items = FileLoader.list(current, showHidden: showHidden)
-        folderSizes = [:]
-        computeFolderSizes()
-        watch()
+        let dir = current, hidden = showHidden
+        loadTask?.cancel(); sizeTask?.cancel()
+        loading = true
+        loadTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let list = FileLoader.list(dir, showHidden: hidden)
+            if Task.isCancelled { return }
+            await MainActor.run {
+                guard let self, self.current == dir else { return }
+                self.folderSizes = [:]
+                self.items = list
+                self.loading = false
+                self.computeFolderSizes()
+                self.watch()
+            }
+        }
     }
 
     private func computeFolderSizes() {
-        sizeTask?.cancel()
         let folders = items.filter(\.isDirectory).map(\.url)
+        guard !folders.isEmpty else { return }
         sizeTask = Task.detached(priority: .utility) { [weak self] in
+            var batch: [URL: Int64] = [:]
+            var lastFlush = Date()
             for f in folders {
                 if Task.isCancelled { return }
-                let s = FileLoader.deepSize(f)
-                await MainActor.run { self?.folderSizes[f] = s }
+                batch[f] = FileLoader.deepSize(f)
+                // Flush at most ~4x/second to avoid re-rendering per folder.
+                if Date().timeIntervalSince(lastFlush) > 0.25 || f == folders.last {
+                    let chunk = batch; batch = [:]; lastFlush = Date()
+                    await MainActor.run { self?.applySizes(chunk) }
+                }
             }
         }
+    }
+
+    private func applySizes(_ chunk: [URL: Int64]) {
+        folderSizes.merge(chunk) { $1 }
+        recomputeStats()
     }
 
     private func watch() {
@@ -120,8 +168,11 @@ final class Browser: ObservableObject {
         guard fd >= 0 else { return }
         let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
         src.setEventHandler { [weak self] in
-            guard let self else { return }
-            self.items = FileLoader.list(self.current, showHidden: self.showHidden)
+            // Downloads in progress fire many events; coalesce.
+            self?.watchDebounce?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.reload() }
+            self?.watchDebounce = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
         }
         src.setCancelHandler { Darwin.close(fd) }
         src.resume()
@@ -132,96 +183,88 @@ final class Browser: ObservableObject {
         item.isDirectory ? folderSizes[item.url] : item.size
     }
 
-    // MARK: Derived
-
-    var visible: [FileItem] {
-        let base = search.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(search) }
-        let scoped = openGroup.map { g in base.filter { $0.kind == g && !$0.isBrowsable } } ?? base
-        return scoped.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
-    var folders: [FileItem] { visible.filter(\.isBrowsable) }
-    var looseFiles: [FileItem] { visible.filter { !$0.isBrowsable } }
-
-    /// Kind stacks for the "By kind" grid section.
-    var kindStacks: [(kind: FileKind, items: [FileItem])] {
-        Dictionary(grouping: looseFiles, by: \.kind)
-            .map { ($0.key, $0.value) }
-            .sorted { total($0.1) > total($1.1) }
-    }
-
-    var dateSections: [DateSection] {
-        let cal = Calendar.current
-        func bucket(_ d: Date) -> (Int, String) {
-            if cal.isDateInToday(d) { return (0, "Today") }
-            if cal.isDateInYesterday(d) { return (1, "Yesterday") }
-            let days = cal.dateComponents([.day], from: d, to: .now).day ?? 0
-            if days < 7 { return (2, "Previous 7 days") }
-            if days < 30 { return (3, "Previous 30 days") }
-            if cal.isDate(d, equalTo: .now, toGranularity: .year) { return (4, "Earlier this year") }
-            return (5 + (cal.component(.year, from: .now) - cal.component(.year, from: d)), String(cal.component(.year, from: d)))
-        }
-        let groups = Dictionary(grouping: visible) { bucket($0.modified).0 }
-        return groups.keys.sorted().map { k in
-            let its = groups[k]!.sorted { $0.modified > $1.modified }
-            return DateSection(id: "\(k)", title: bucket(its[0].modified).1, items: its)
-        }
-    }
-
     func total(_ list: [FileItem]) -> Int64 { list.reduce(0) { $0 + (size(of: $1) ?? 0) } }
 
-    var totalSize: Int64 { total(items) }
+    // MARK: Derived
 
-    /// "What takes the space": loose files by kind + each subfolder on its own.
-    var breakdown: [KindStat] {
+    private func recompute() {
+        let base = search.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(search) }
+        let scoped = openGroup.map { g in base.filter { $0.kind == g && !$0.isBrowsable } } ?? base
+        visible = scoped.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        folders = visible.filter(\.isBrowsable)
+        let loose = visible.filter { !$0.isBrowsable }
+        kindStacks = Dictionary(grouping: loose, by: \.kind)
+            .map { ($0.key, $0.value) }
+            .sorted { $0.1.reduce(0) { $0 + $1.size } > $1.1.reduce(0) { $0 + $1.size } }
+        dateSections = grouping == .date ? Self.byDate(visible) : []
+    }
+
+    private func recomputeStats() {
+        totalSize = total(items)
         var stats = Dictionary(grouping: items.filter { !$0.isBrowsable }, by: \.kind).map {
             KindStat(label: $0.key.label, color: $0.key.color, size: total($0.value))
         }
         stats += items.filter(\.isBrowsable).map {
             KindStat(label: $0.name, color: FileKind.folder.color, size: folderSizes[$0.url] ?? 0)
         }
-        return stats.filter { $0.size > 0 }.sorted { $0.size > $1.size }
+        breakdown = stats.filter { $0.size > 0 }.sorted { $0.size > $1.size }
+        suggestions = makeSuggestions()
     }
 
-    var suggestions: [Suggestion] {
+    private static func byDate(_ list: [FileItem]) -> [DateSection] {
+        let cal = Calendar.current
+        let thisYear = cal.component(.year, from: .now)
+        func bucket(_ d: Date) -> (Int, String) {
+            if cal.isDateInToday(d) { return (0, "Today") }
+            if cal.isDateInYesterday(d) { return (1, "Yesterday") }
+            let days = cal.dateComponents([.day], from: d, to: .now).day ?? 0
+            if days < 7 { return (2, "Previous 7 Days") }
+            if days < 30 { return (3, "Previous 30 Days") }
+            let y = cal.component(.year, from: d)
+            if y == thisYear { return (4, "Earlier This Year") }
+            return (5 + thisYear - y, String(y))
+        }
+        var titles: [Int: String] = [:]
+        let groups = Dictionary(grouping: list) { item -> Int in
+            let b = bucket(item.modified); titles[b.0] = b.1; return b.0
+        }
+        return groups.keys.sorted().map { k in
+            DateSection(id: k, title: titles[k] ?? "", items: groups[k]!.sorted { $0.modified > $1.modified })
+        }
+    }
+
+    private func makeSuggestions() -> [Suggestion] {
         var out: [Suggestion] = []
-        // Installers whose app is already in /Applications
-        let installed = Set(((try? FileManager.default.contentsOfDirectory(atPath: "/Applications")) ?? [])
-            .map { normalize($0.replacingOccurrences(of: ".app", with: "")) })
+        let installed = InstalledApps.names
         let dupes = items.filter { $0.kind == .installer }.filter { item in
-            let stem = normalize(item.url.deletingPathExtension().lastPathComponent)
-            return installed.contains { !$0.isEmpty && stem.hasPrefix($0) }
+            let stem = InstalledApps.stem(item.url.deletingPathExtension().lastPathComponent)
+            return stem.count > 2 && installed.contains { $0.count > 2 && stem.hasPrefix($0) }
         }
         if !dupes.isEmpty {
             out.append(Suggestion(
                 title: "\(dupes.count) installer\(dupes.count > 1 ? "s" : "") · \(total(dupes).bytes)",
-                detail: dupes.count == 1 ? "\(dupes[0].name) is already installed" : "Apps already installed in /Applications",
+                detail: dupes.count == 1 ? "\(dupes[0].name) is already installed." : "These apps are already installed.",
                 urls: dupes.map(\.url)))
         }
-        // Big old files
-        let old = items.filter { !$0.isDirectory && $0.size > 200_000_000 && $0.modified < Date.now.addingTimeInterval(-90 * 86400) }
+        let cutoff = Date.now.addingTimeInterval(-90 * 86400)
+        let old = items.filter { !$0.isDirectory && $0.size > 200_000_000 && $0.modified < cutoff }
         if !old.isEmpty {
             out.append(Suggestion(
                 title: "\(old.count) large file\(old.count > 1 ? "s" : "") · \(total(old).bytes)",
-                detail: "Over 200 MB and untouched for 3 months", urls: old.map(\.url)))
+                detail: "Over 200 MB and untouched for 3 months.", urls: old.map(\.url)))
         }
         return out
-    }
-
-    private func normalize(_ s: String) -> String {
-        let letters = s.lowercased().prefix { !$0.isNumber }
-        return String(letters.filter(\.isLetter))
     }
 
     // MARK: Actions
 
     func trash(_ urls: [URL]) {
         NSWorkspace.shared.recycle(urls) { [weak self] _, _ in
-            Task { @MainActor in self?.reload() }
+            Task { @MainActor in self?.selection.subtract(urls); self?.reload() }
         }
     }
 
-    /// Moves loose files into subfolders named after their kind.
+    /// Moves loose files into subfolders named after their kind. Never deletes.
     func tidy() {
         let fm = FileManager.default
         for item in items where !item.isBrowsable {
@@ -230,11 +273,34 @@ final class Browser: ObservableObject {
             var dest = dir.appendingPathComponent(item.name)
             var n = 2
             while fm.fileExists(atPath: dest.path) {
-                dest = dir.appendingPathComponent("\(item.url.deletingPathExtension().lastPathComponent) \(n).\(item.url.pathExtension)")
+                let stem = item.url.deletingPathExtension().lastPathComponent
+                let ext = item.url.pathExtension
+                dest = dir.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
                 n += 1
             }
             try? fm.moveItem(at: item.url, to: dest)
         }
         reload()
+    }
+}
+
+/// Installed app names, read once (and refreshed at most every minute).
+enum InstalledApps {
+    nonisolated(unsafe) private static var cache: (Date, Set<String>)?
+
+    static var names: Set<String> {
+        if let c = cache, Date().timeIntervalSince(c.0) < 60 { return c.1 }
+        let dirs = ["/Applications", "/Applications/Utilities",
+                    FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
+        let set = Set(dirs.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }
+            .filter { $0.hasSuffix(".app") }
+            .map { stem(String($0.dropLast(4))) })
+        cache = (Date(), set)
+        return set
+    }
+
+    /// "PhotoEditor-3.2" → "photoeditor"
+    static func stem(_ s: String) -> String {
+        String(s.lowercased().prefix { !$0.isNumber }.filter(\.isLetter))
     }
 }

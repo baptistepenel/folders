@@ -1,10 +1,10 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.0
 import PackageDescription
 
 let package = Package(
     name: "Folders",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v15)],
     targets: [
-        .executableTarget(name: "Folders", path: "Sources/Folders")
+        .executableTarget(name: "Folders", path: "Sources/Folders", swiftSettings: [.swiftLanguageMode(.v5)])
     ]
 )

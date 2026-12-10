@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import AppKit
+import IOKit
 
 enum Verdict: String {
     case safe = "Safe to clear", review = "Review", auto = "Clears itself", restart = "Clears on restart"
@@ -48,7 +49,19 @@ final class StorageModel: ObservableObject {
         }
     }
 
-    private func readVolume() {
+    /// "MacBook Air", "Mac mini"… read from the device tree.
+    let machineName: String = {
+        let entry = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/product")
+        defer { IOObjectRelease(entry) }
+        if entry != 0, let data = IORegistryEntryCreateCFProperty(entry, "product-name" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Data {
+            let name = String(decoding: data.prefix { $0 != 0 }, as: UTF8.self)
+            return String(name.split(separator: "(").first ?? Substring(name)).trimmingCharacters(in: .whitespaces)
+        }
+        return Host.current().localizedName ?? "This Mac"
+    }()
+
+    func readVolume() {
         let v = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
         total = Int64(v?.volumeTotalCapacity ?? 0)
         free = v?.volumeAvailableCapacityForImportantUsage ?? 0

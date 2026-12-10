@@ -10,76 +10,92 @@ struct SidebarView: View {
     private var favorites: [(String, String, URL)] {
         let home = fm.homeDirectoryForCurrentUser
         return [
-            ("Home", "house", home),
+            (home.lastPathComponent, "house", home),
+            ("Applications", "square.grid.3x3", URL(fileURLWithPath: "/Applications")),
             ("Desktop", "menubar.dock.rectangle", home.appendingPathComponent("Desktop")),
             ("Documents", "doc", home.appendingPathComponent("Documents")),
             ("Downloads", "arrow.down.circle", home.appendingPathComponent("Downloads")),
-            ("Applications", "square.grid.2x2", URL(fileURLWithPath: "/Applications")),
         ]
     }
 
     private var volumes: [URL] {
-        fm.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) ?? []
+        (fm.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) ?? [])
+            .filter { $0.path != "/" }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            List {
-                Section("Favorites") {
-                    ForEach(favorites, id: \.2) { name, icon, url in
-                        row(name, icon, active: b.screen == .browse && b.current == url) { b.go(url) }
-                    }
-                }
-                Section("Tools") {
-                    row("Free Up Space", "gauge.with.dots.needle.33percent", active: b.screen == .storage) { b.screen = .storage }
-                }
-                Section("Locations") {
-                    ForEach(volumes, id: \.self) { v in
-                        row(v.path == "/" ? "Macintosh HD" : v.lastPathComponent, "internaldrive", active: b.current == v) { b.go(v) }
-                    }
+        List {
+            Section("Favorites") {
+                ForEach(favorites, id: \.2) { name, icon, url in
+                    SidebarRow(title: name, icon: icon, active: b.screen == .browse && b.current == url && b.openGroup == nil) { b.go(url) }
                 }
             }
-            .listStyle(.sidebar)
-            DiskFooter()
+            Section("Locations") {
+                SidebarRow(title: "Macintosh HD", icon: "internaldrive",
+                           active: b.screen == .browse && b.current.path == "/") { b.go(URL(fileURLWithPath: "/")) }
+                ForEach(volumes, id: \.self) { v in
+                    SidebarRow(title: v.lastPathComponent, icon: "externaldrive", active: b.screen == .browse && b.current == v) { b.go(v) }
+                }
+                SidebarRow(title: "Trash", icon: "trash", active: b.screen == .browse && b.current.lastPathComponent == ".Trash") {
+                    b.go(fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash"))
+                }
+            }
         }
-    }
-
-    private func row(_ title: String, _ icon: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.vertical, 3).padding(.horizontal, 6)
-        .background(active ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) { MachineFooter() }
     }
 }
 
-struct DiskFooter: View {
-    @EnvironmentObject var b: Browser
-    @State private var total: Int64 = 1
-    @State private var free: Int64 = 0
+/// Native-looking sidebar row with a violet selection instead of the system blue.
+struct SidebarRow: View {
+    let title: String
+    let icon: String
+    let active: Bool
+    let action: () -> Void
 
     var body: some View {
-        Button { b.screen = .storage } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "laptopcomputer").font(.title2).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(Host.current().localizedName ?? "This Mac").font(.callout.weight(.medium)).lineLimit(1)
-                    ProgressView(value: Double(total - free), total: Double(max(total, 1))).tint(.indigo)
-                    Text("\(free.bytes) free").font(.caption).foregroundStyle(.secondary)
-                }
+        Button(action: action) {
+            Label {
+                Text(title).lineLimit(1)
+            } icon: {
+                Image(systemName: icon).foregroundStyle(Color.brand)
             }
-            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(active ? Color.brandSoft : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onAppear {
-            let v = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
-            total = Int64(v?.volumeTotalCapacity ?? 1)
-            free = v?.volumeAvailableCapacityForImportantUsage ?? 0
+        .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
+    }
+}
+
+/// The Mac itself, pinned at the bottom. Selecting it opens Storage.
+struct MachineFooter: View {
+    @EnvironmentObject var b: Browser
+    @EnvironmentObject var s: StorageModel
+
+    var body: some View {
+        let active = b.screen == .storage
+        Button { b.screen = .storage } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "laptopcomputer")
+                    .font(.system(size: 22)).foregroundStyle(Color.brand).frame(width: 30)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(s.machineName).font(.callout.weight(.medium)).lineLimit(1)
+                    Bar(fraction: s.total > 0 ? Double(s.used) / Double(s.total) : 0, color: .brand, height: 4)
+                    Text("\(s.free.bytes) free").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            .padding(10)
+            .background(active ? Color.brandSoft : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10).padding(.vertical, 10)
+        .overlay(alignment: .top) { Divider() }
+        .help("Storage (⇧⌘S)")
+        .onAppear { s.readVolume() }
     }
 }
 
@@ -90,25 +106,34 @@ struct BrowserToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
-            Button { b.goBack() } label: { Image(systemName: "chevron.left") }
-                .disabled(!b.canGoBack && b.openGroup == nil)
-            Button { b.goForward() } label: { Image(systemName: "chevron.right") }
-                .disabled(!b.canGoForward)
+            ControlGroup {
+                Button { b.goBack() } label: { Label("Back", systemImage: "chevron.left") }
+                    .disabled(!b.canGoBack)
+                Button { b.goForward() } label: { Label("Forward", systemImage: "chevron.right") }
+                    .disabled(!b.canGoForward)
+            }
+            .controlGroupStyle(.navigation)
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Picker("Group", selection: $b.grouping) {
-                ForEach(Grouping.allCases, id: \.self) { Text($0.rawValue) }
-            }
-            .pickerStyle(.segmented).frame(width: 170)
-
             Picker("View", selection: $b.layout) {
-                Image(systemName: "square.grid.2x2").tag(Layout.grid)
-                Image(systemName: "list.bullet").tag(Layout.list)
+                Label("Icons", systemImage: "square.grid.2x2").tag(Layout.grid)
+                Label("List", systemImage: "list.bullet").tag(Layout.list)
             }
             .pickerStyle(.segmented)
+            .help("Change the item view")
 
-            Button { b.showInspector.toggle() } label: { Image(systemName: "sidebar.right") }
-                .help("Inspector (⌥⌘I)")
+            Menu {
+                Picker("Group By", selection: $b.grouping) {
+                    ForEach(Grouping.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label("Group", systemImage: "square.grid.3x1.below.line.grid.1x2")
+            }
+            .help("Group items")
+
+            Button { b.showInspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.trailing") }
+                .help("Show or hide the storage inspector (⌥⌘I)")
         }
     }
 }
@@ -122,31 +147,40 @@ struct PathBar: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             if editing {
-                TextField("Path", text: $typed)
-                    .textFieldStyle(.plain).font(.body.monospaced())
+                Image(systemName: "folder").foregroundStyle(Color.brand)
+                TextField("Go to folder", text: $typed)
+                    .textFieldStyle(.plain).font(.callout.monospaced())
                     .focused($focused)
                     .onSubmit { b.goToTyped(typed); editing = false }
                     .onExitCommand { editing = false }
+                    .onChange(of: focused) { _, f in if !f { editing = false } }
             } else {
                 ForEach(Array(b.pathComponents.enumerated()), id: \.offset) { i, url in
-                    if i > 0 { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
-                    Button(i == 0 ? "Macintosh HD" : url.lastPathComponent) { b.go(url) }
-                        .buttonStyle(.plain)
-                        .fontWeight(url == b.current && b.openGroup == nil ? .semibold : .regular)
-                        .foregroundStyle(url == b.current ? .primary : .secondary)
+                    if i > 0 { Image(systemName: "chevron.compact.right").font(.caption).foregroundStyle(.tertiary) }
+                    let last = url == b.current && b.openGroup == nil
+                    Button { b.go(url) } label: {
+                        HStack(spacing: 4) {
+                            if i == 0 { Image(systemName: "internaldrive").font(.caption) }
+                            Text(b.displayName(url))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .fontWeight(last ? .semibold : .regular)
+                    .foregroundStyle(last ? .primary : .secondary)
                 }
                 if let g = b.openGroup {
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                    Image(systemName: "chevron.compact.right").font(.caption).foregroundStyle(.tertiary)
                     Text(g.label).fontWeight(.semibold)
                 }
-                Spacer()
-                TextField("Search", text: $b.search).textFieldStyle(.roundedBorder).frame(width: 180)
+                Spacer(minLength: 12)
                 Text("⌘L to type a path").font(.caption).foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, 16).frame(height: 40)
+        .font(.callout)
+        .lineLimit(1)
+        .padding(.horizontal, 14).frame(height: 32)
         .background(
             Button("") { typed = b.current.path; editing = true; focused = true }
                 .keyboardShortcut("l", modifiers: .command).hidden()
@@ -161,50 +195,61 @@ struct ContentArea: View {
 
     var body: some View {
         Group {
-            if b.visible.isEmpty {
-                ContentUnavailableView(b.search.isEmpty ? "Empty folder" : "No results",
+            if b.loading && b.items.isEmpty {
+                ProgressView().controlSize(.small)
+            } else if b.visible.isEmpty {
+                ContentUnavailableView(b.search.isEmpty ? "Empty Folder" : "No Results for “\(b.search)”",
                                        systemImage: b.search.isEmpty ? "folder" : "magnifyingglass")
             } else if b.layout == .list {
                 ListContent()
             } else {
-                ScrollView { GridContent().padding(20) }
+                ScrollView {
+                    GridContent().padding(.horizontal, 22).padding(.vertical, 16)
+                }
+                .background(Color(nsColor: .textBackgroundColor))
+                .onTapGesture { b.selection = [] }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .textBackgroundColor))
     }
 }
 
 struct GridContent: View {
     @EnvironmentObject var b: Browser
-    private let cols = [GridItem(.adaptive(minimum: 150, maximum: 190), spacing: 20)]
+    private let cols = [GridItem(.adaptive(minimum: 136, maximum: 170), spacing: 18, alignment: .top)]
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 20) {
+        LazyVStack(alignment: .leading, spacing: 14, pinnedViews: []) {
             switch b.grouping {
             case .kind where b.openGroup == nil:
                 if !b.folders.isEmpty {
                     header("Folders", b.folders.count)
-                    LazyVGrid(columns: cols, spacing: 20) {
-                        ForEach(b.folders) { FolderTile(item: $0) }
-                    }
+                    grid { ForEach(b.folders) { FolderTile(item: $0) } }
                 }
                 if !b.kindStacks.isEmpty {
-                    header("By kind", b.kindStacks.count)
-                    LazyVGrid(columns: cols, spacing: 20) {
+                    header("By Kind", b.kindStacks.count)
+                    grid {
                         ForEach(b.kindStacks, id: \.kind) { s in
-                            StackTile(kind: s.kind, count: s.items.count, size: b.total(s.items)) { b.openGroup = s.kind }
+                            StackTile(kind: s.kind, count: s.items.count, size: s.items.reduce(0) { $0 + $1.size }) {
+                                b.openGroup = s.kind
+                            }
                         }
                     }
                 }
             case .date:
                 ForEach(b.dateSections) { s in
                     header(s.title, s.items.count)
-                    LazyVGrid(columns: cols, spacing: 20) { ForEach(s.items) { tile($0) } }
+                    grid { ForEach(s.items) { tile($0) } }
                 }
             default:
-                LazyVGrid(columns: cols, spacing: 20) { ForEach(b.visible) { tile($0) } }
+                grid { ForEach(b.visible) { tile($0) } }
             }
         }
+    }
+
+    private func grid<C: View>(@ViewBuilder _ c: () -> C) -> some View {
+        LazyVGrid(columns: cols, alignment: .leading, spacing: 18, content: c).padding(.bottom, 8)
     }
 
     @ViewBuilder private func tile(_ item: FileItem) -> some View {
@@ -214,12 +259,12 @@ struct GridContent: View {
     private func header(_ t: String, _ n: Int) -> some View {
         HStack(spacing: 6) {
             Text(t).font(.headline)
-            Text("\(n)").foregroundStyle(.secondary)
+            Text("\(n)").font(.headline).foregroundStyle(.tertiary)
         }
     }
 }
 
-/// The signature "folder with paper sheets" tile.
+/// Signature tile: a coloured folder with sheets of paper peeking out.
 struct FolderShape: View {
     let color: Color
     let symbol: String
@@ -228,38 +273,57 @@ struct FolderShape: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // back + tab
-            UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: 12, bottomTrailingRadius: 12, topTrailingRadius: 12)
-                .fill(color.opacity(0.85))
+            // Back panel with tab
+            UnevenRoundedRectangle(topLeadingRadius: 8, bottomLeadingRadius: 12, bottomTrailingRadius: 12, topTrailingRadius: 10, style: .continuous)
+                .fill(color.mix(with: .black, by: 0.12))
+                .padding(.top, 12)
                 .overlay(alignment: .topLeading) {
-                    UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10)
-                        .fill(color.opacity(0.85)).frame(width: 56, height: 14).offset(y: -10)
+                    UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 14, style: .continuous)
+                        .fill(color.mix(with: .black, by: 0.12)).frame(width: 52, height: 20)
                 }
-            // sheets
-            ForEach(0..<3) { i in
-                RoundedRectangle(cornerRadius: 4).fill(.white.opacity(0.92 - Double(i) * 0.08))
-                    .frame(height: 50).padding(.horizontal, 20 + CGFloat(i) * 4)
-                    .rotationEffect(.degrees(Double(i - 1) * 3))
-                    .offset(y: -44 + CGFloat(i) * 4)
+            // Paper sheets
+            ForEach(0..<3, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color.white.opacity(1 - Double(i) * 0.07))
+                    .frame(height: 46)
+                    .padding(.horizontal, 14 + CGFloat(i) * 5)
+                    .rotationEffect(.degrees(Double(1 - i) * 2.5))
+                    .offset(y: -40 + CGFloat(i) * 3)
+                    .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
             }
-            // front
-            RoundedRectangle(cornerRadius: 12)
-                .fill(LinearGradient(colors: [color.opacity(0.75), color], startPoint: .top, endPoint: .bottom))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.35), lineWidth: 1))
-                .frame(height: 78)
+            // Front panel
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(LinearGradient(colors: [color.mix(with: .white, by: 0.22).opacity(0.92), color],
+                                     startPoint: .top, endPoint: .bottom))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.35), lineWidth: 1))
+                .frame(height: 70)
                 .overlay {
-                    VStack {
-                        HStack { Text(top).font(.caption.weight(.semibold)); Spacer() }
-                        Spacer()
-                        Image(systemName: symbol).font(.title2)
-                        Spacer()
-                        HStack { Text(bottom).font(.caption2); Spacer() }
+                    ZStack {
+                        Image(systemName: symbol).font(.system(size: 20, weight: .medium)).opacity(0.9)
+                        VStack {
+                            HStack { Text(top).font(.caption.weight(.semibold)); Spacer() }
+                            Spacer()
+                            HStack { Text(bottom).font(.caption2).monospacedDigit().opacity(0.9); Spacer() }
+                        }
                     }
-                    .foregroundStyle(.white).padding(8)
+                    .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 7)
                 }
         }
-        .frame(height: 118)
-        .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+        .frame(height: 104)
+        .compositingGroup()
+        .shadow(color: color.opacity(0.25), radius: 5, y: 3)
+    }
+}
+
+struct TileLabel: View {
+    let text: String
+    let selected: Bool
+    var lines = 1
+    var body: some View {
+        Text(text).font(.callout).lineLimit(lines).truncationMode(.middle).multilineTextAlignment(.center)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(selected ? Color.brand : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .foregroundStyle(selected ? .white : .primary)
     }
 }
 
@@ -269,14 +333,13 @@ struct FolderTile: View {
 
     var body: some View {
         let sel = b.selection.contains(item.url)
-        VStack(spacing: 8) {
+        VStack(spacing: 7) {
             FolderShape(color: FileKind.folder.color, symbol: "folder",
-                        top: "\(item.childCount ?? 0) items",
-                        bottom: b.folderSizes[item.url]?.bytes ?? "…")
-            Text(item.name).lineLimit(1).truncationMode(.middle)
-                .padding(.horizontal, 6).padding(.vertical, 1)
-                .background(sel ? Color.accentColor : .clear, in: Capsule())
-                .foregroundStyle(sel ? .white : .primary)
+                        top: "\(item.childCount ?? 0) item\(item.childCount == 1 ? "" : "s")",
+                        bottom: b.folderSizes[item.url]?.bytes ?? "—")
+                .padding(4)
+                .background(sel ? Color.brandSoft.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            TileLabel(text: item.name, selected: sel)
         }
         .modifier(ItemInteractions(item: item))
     }
@@ -289,12 +352,14 @@ struct StackTile: View {
     let action: () -> Void
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 7) {
             FolderShape(color: kind.color, symbol: kind.symbol, top: "\(count) file\(count > 1 ? "s" : "")", bottom: size.bytes)
-            Text(kind.label)
+                .padding(4)
+            TileLabel(text: kind.label, selected: false)
         }
         .contentShape(Rectangle())
-        .onTapGesture(count: 1, perform: action)
+        .onTapGesture(perform: action)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -304,18 +369,14 @@ struct FileTile: View {
 
     var body: some View {
         let sel = b.selection.contains(item.url)
-        VStack(spacing: 6) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
-                .resizable().interpolation(.high).frame(width: 84, height: 84)
-                .padding(10)
-                .background(sel ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 10))
-            Text(item.name).lineLimit(2).multilineTextAlignment(.center).font(.callout)
-                .padding(.horizontal, 6)
-                .background(sel ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 4))
-                .foregroundStyle(sel ? .white : .primary)
+        VStack(spacing: 5) {
+            FileIcon(item: item, size: 80)
+                .padding(8)
+                .background(sel ? Color.brandSoft.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            TileLabel(text: item.name, selected: sel, lines: 2)
             Text(item.size.bytes).font(.caption).foregroundStyle(.secondary)
         }
-        .frame(height: 150, alignment: .top)
+        .frame(maxWidth: .infinity)
         .modifier(ItemInteractions(item: item))
     }
 }
@@ -328,14 +389,22 @@ struct ItemInteractions: ViewModifier {
         content
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { b.open(item) }
-            .simultaneousGesture(TapGesture().modifiers(.command).onEnded {
-                if b.selection.contains(item.url) { b.selection.remove(item.url) } else { b.selection.insert(item.url) }
-            })
-            .simultaneousGesture(TapGesture().onEnded {
-                if !NSEvent.modifierFlags.contains(.command) { b.selection = [item.url] }
-            })
+            .onTapGesture { select() }
             .onDrag { NSItemProvider(object: item.url as NSURL) }
             .contextMenu { ItemMenu(item: item) }
+    }
+
+    private func select() {
+        let mods = NSEvent.modifierFlags
+        if mods.contains(.command) {
+            if b.selection.contains(item.url) { b.selection.remove(item.url) } else { b.selection.insert(item.url) }
+        } else if mods.contains(.shift), let anchor = b.selection.first,
+                  let a = b.visible.firstIndex(where: { $0.url == anchor }),
+                  let z = b.visible.firstIndex(where: { $0.url == item.url }) {
+            b.selection = Set(b.visible[min(a, z)...max(a, z)].map(\.url))
+        } else {
+            b.selection = [item.url]
+        }
     }
 }
 
@@ -343,53 +412,104 @@ struct ItemMenu: View {
     @EnvironmentObject var b: Browser
     let item: FileItem
 
+    private var targets: [URL] { b.selection.contains(item.url) ? Array(b.selection) : [item.url] }
+
     var body: some View {
         Button("Open") { b.open(item) }
-        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(targets) }
         Button("Copy Path") {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(item.url.path, forType: .string)
+            NSPasteboard.general.setString(targets.map(\.path).joined(separator: "\n"), forType: .string)
         }
         Divider()
-        Button("Move to Trash", role: .destructive) {
-            let targets = b.selection.contains(item.url) ? Array(b.selection) : [item.url]
-            b.trash(targets)
-        }
+        Button("Move to Trash") { b.trash(targets) }
     }
 }
 
-// MARK: - List
+// MARK: - List (custom rows so selection is violet, not system blue)
+
+enum ListSort { case name, date, size, kind }
 
 struct ListContent: View {
     @EnvironmentObject var b: Browser
-    @State private var order = [KeyPathComparator(\FileItem.name, comparator: .localizedStandard)]
+    @State private var sort: ListSort = .name
+    @State private var ascending = true
 
-    var rows: [FileItem] { b.visible.sorted(using: order) }
+    private var rows: [FileItem] {
+        let r: [FileItem]
+        switch sort {
+        case .name: r = b.visible
+        case .date: r = b.visible.sorted { $0.modified < $1.modified }
+        case .size: r = b.visible.sorted { (b.size(of: $0) ?? 0) < (b.size(of: $1) ?? 0) }
+        case .kind: r = b.visible.sorted { $0.kind.label < $1.kind.label }
+        }
+        return ascending ? r : r.reversed()
+    }
 
     var body: some View {
-        Table(rows, selection: $b.selection, sortOrder: $order) {
-            TableColumn("Name", value: \.name, comparator: .localizedStandard) { item in
-                HStack(spacing: 8) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path)).resizable().frame(width: 18, height: 18)
-                    Text(item.name).lineLimit(1)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                head("Name", .name).frame(maxWidth: .infinity, alignment: .leading)
+                head("Date Modified", .date).frame(width: 170, alignment: .leading)
+                head("Size", .size).frame(width: 80, alignment: .trailing)
+                head("Kind", .kind).frame(width: 100, alignment: .leading).padding(.leading, 16)
+            }
+            .padding(.horizontal, 14).frame(height: 26)
+            .overlay(alignment: .bottom) { Divider() }
+
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { i, item in
+                        ListRow(item: item, striped: i.isMultiple(of: 2))
+                    }
                 }
+                .padding(.horizontal, 8).padding(.vertical, 4)
             }
-            TableColumn("Date Modified", value: \.modified) { Text($0.modified, format: .dateTime.day().month().year().hour().minute()).foregroundStyle(.secondary) }
-                .width(170)
-            TableColumn("Size") { item in
-                Text(b.size(of: item)?.bytes ?? "…").foregroundStyle(.secondary).monospacedDigit()
+            .onTapGesture { b.selection = [] }
+        }
+    }
+
+    private func head(_ t: String, _ key: ListSort) -> some View {
+        Button {
+            if sort == key { ascending.toggle() } else { sort = key; ascending = true }
+        } label: {
+            HStack(spacing: 4) {
+                Text(t)
+                if sort == key { Image(systemName: ascending ? "chevron.up" : "chevron.down").font(.caption2) }
             }
-            .width(90)
-            TableColumn("Kind") { Text($0.kind.label).foregroundStyle(.secondary) }.width(100)
         }
-        .contextMenu(forSelectionType: URL.self) { urls in
-            Button("Open") { urls.forEach { u in if let i = b.items.first(where: { $0.url == u }) { b.open(i) } } }
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(Array(urls)) }
-            Divider()
-            Button("Move to Trash", role: .destructive) { b.trash(Array(urls)) }
-        } primaryAction: { urls in
-            if let u = urls.first, let i = b.items.first(where: { $0.url == u }) { b.open(i) }
+        .buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+    }
+}
+
+struct ListRow: View {
+    @EnvironmentObject var b: Browser
+    let item: FileItem
+    let striped: Bool
+
+    var body: some View {
+        let sel = b.selection.contains(item.url)
+        HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                FileIcon(item: item, size: 16)
+                Text(item.name).lineLimit(1).truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(item.modified, format: .dateTime.day().month(.abbreviated).year().hour().minute())
+                .frame(width: 170, alignment: .leading).foregroundStyle(sel ? .white.opacity(0.85) : .secondary)
+            Text(b.size(of: item)?.bytes ?? "--").monospacedDigit()
+                .frame(width: 80, alignment: .trailing).foregroundStyle(sel ? .white.opacity(0.85) : .secondary)
+            Text(item.kind.label)
+                .frame(width: 100, alignment: .leading).padding(.leading, 16).foregroundStyle(sel ? .white.opacity(0.85) : .secondary)
         }
+        .font(.callout).lineLimit(1)
+        .foregroundStyle(sel ? .white : .primary)
+        .padding(.horizontal, 6).frame(height: 24)
+        .background {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(sel ? Color.brand : striped ? Color.primary.opacity(0.035) : .clear)
+        }
+        .modifier(ItemInteractions(item: item))
     }
 }
 
@@ -397,14 +517,17 @@ struct ListContent: View {
 
 struct StatusBar: View {
     @EnvironmentObject var b: Browser
+    @EnvironmentObject var s: StorageModel
+
     var body: some View {
-        let free = (try? b.current.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
-        HStack {
-            Text("\(b.visible.count) items · \(free.bytes) available")
+        HStack(spacing: 4) {
+            Text("\(b.visible.count) item\(b.visible.count == 1 ? "" : "s")")
             if !b.selection.isEmpty { Text("· \(b.selection.count) selected") }
+            Text("· \(s.free.bytes) available")
             Spacer()
+            if b.loading { ProgressView().controlSize(.mini) }
         }
-        .font(.caption).foregroundStyle(.secondary)
-        .padding(.horizontal, 16).frame(height: 26)
+        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        .padding(.horizontal, 14).frame(height: 24)
     }
 }
