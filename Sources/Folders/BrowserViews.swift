@@ -29,7 +29,9 @@ struct SidebarView: View {
     private func isActive(_ u: URL) -> Bool { b.screen == .browse && b.current == u && b.openGroup == nil }
 
     var body: some View {
-        ScrollView {
+        // Plain VStack, no ScrollView: in a split-view sidebar a ScrollView's hit-testing
+        // drifts from its drawing under the titlebar inset (clicks landed rows below).
+        VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 1) {
                 SidebarHeader(title: tr("Favoris"), open: $favoritesOpen)
                 if favoritesOpen {
@@ -61,9 +63,9 @@ struct SidebarView: View {
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
+            Spacer(minLength: 0)
+            MachineFooter()
         }
-        .scrollContentBackground(.hidden)
-        .safeAreaInset(edge: .bottom, spacing: 0) { MachineFooter() }
     }
 }
 
