@@ -499,8 +499,11 @@ struct ItemInteractions: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { b.open(item) }
-            .onTapGesture { select() }
+            // One gesture reading the click count: a count:2 + count:1 pair makes SwiftUI
+            // wait out the double-click interval before every single click.
+            .onTapGesture {
+                if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { b.open(item) } else { select() }
+            }
             .onDrag { NSItemProvider(object: item.url as NSURL) }
             .contextMenu { ItemMenu(item: item) }
     }

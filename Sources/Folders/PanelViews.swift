@@ -64,21 +64,26 @@ struct InspectorView: View {
                 }
 
                 if looseCount > 0 {
-                    Button { confirmTidy = true } label: {
+                    Button { askTidy(looseCount) } label: {
                         Text(L("Nettoyer « \(b.title) »…", "Clean Up “\(b.title)”…")).frame(maxWidth: .infinity)
                     }
                     .controlSize(.large).buttonStyle(.borderedProminent).tint(Color.brand)
-                    .confirmationDialog(L("Ranger \(looseCount) fichiers en vrac dans des dossiers par type ?", "Sort \(looseCount) loose files into folders by kind?"), isPresented: $confirmTidy) {
-                        Button(tr("Nettoyer")) { b.tidy() }
-                    } message: {
-                        Text(tr("Les fichiers vont dans Vidéos, Images, PDF… à l'intérieur de ce dossier. Rien n'est supprimé."))
-                    }
                 }
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollContentBackground(.hidden)
+    }
+
+    /// NSAlert: confirmationDialog inside the inspector doesn't reliably show on macOS.
+    private func askTidy(_ n: Int) {
+        let a = NSAlert()
+        a.messageText = L("Ranger \(n) fichiers en vrac dans des dossiers par type ?", "Sort \(n) loose files into folders by kind?")
+        a.informativeText = tr("Les fichiers vont dans Vidéos, Images, PDF… à l'intérieur de ce dossier. Rien n'est supprimé.")
+        a.addButton(withTitle: tr("Nettoyer"))
+        a.addButton(withTitle: L("Annuler", "Cancel"))
+        if a.runModal() == .alertFirstButtonReturn { b.tidy() }
     }
 
     private func sectionTitle(_ t: String) -> some View {
