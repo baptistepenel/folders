@@ -63,6 +63,7 @@ struct SidebarView: View {
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 0)
             MachineFooter()
         }
