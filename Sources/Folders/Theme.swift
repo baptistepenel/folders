@@ -72,9 +72,12 @@ struct FileIcon: View {
 // MARK: - App icon (Finder-style two-tone face, in violet)
 
 struct AppIconView: View {
+    /// Canvas size. The body follows Apple's macOS grid: 824/1024 with ~22.5% corner radius.
+    var canvas: CGFloat = 1024
+
     var body: some View {
-        GeometryReader { g in
-            let s = g.size.width
+        let s = canvas * 824 / 1024
+        ZStack {
             ZStack {
                 HStack(spacing: 0) {
                     LinearGradient(colors: [Color(red: 0.80, green: 0.72, blue: 1.0), Color(red: 0.66, green: 0.55, blue: 0.98)],
@@ -103,16 +106,16 @@ struct AppIconView: View {
                 }
                 .stroke(ink, style: StrokeStyle(lineWidth: s * 0.045, lineCap: .round))
             }
+            .frame(width: s, height: s)
             .clipShape(RoundedRectangle(cornerRadius: s * 0.225, style: .continuous))
-            .padding(s * 0.1)
-            .shadow(color: .black.opacity(0.25), radius: s * 0.02, y: s * 0.01)
+            .shadow(color: .black.opacity(0.28), radius: canvas * 0.012, y: canvas * 0.01)
         }
-        .aspectRatio(1, contentMode: .fit)
+        .frame(width: canvas, height: canvas)
     }
 
     /// Writes a 1024px PNG; used by build-app.sh to produce the .icns.
     @MainActor static func export(to path: String) {
-        let r = ImageRenderer(content: AppIconView().frame(width: 1024, height: 1024))
+        let r = ImageRenderer(content: AppIconView(canvas: 1024))
         r.scale = 1
         guard let cg = r.cgImage else { return }
         let rep = NSBitmapImageRep(cgImage: cg)

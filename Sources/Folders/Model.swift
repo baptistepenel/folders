@@ -10,17 +10,17 @@ enum FileKind: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .folder: "Folders"
-        case .video: "Videos"
+        case .folder: "Dossiers"
+        case .video: "Vidéos"
         case .image: "Images"
-        case .pdf: "PDFs"
+        case .pdf: "PDF"
         case .document: "Documents"
-        case .installer: "Installers"
+        case .installer: "Installeurs"
         case .archive: "Archives"
         case .audio: "Audio"
         case .code: "Code"
         case .app: "Apps"
-        case .other: "Other"
+        case .other: "Autres"
         }
     }
 

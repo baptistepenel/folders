@@ -6,12 +6,20 @@ struct FoldersApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var browser = Browser()
     @StateObject private var storage = StorageModel()
+    @AppStorage("showPathBar") private var showPathBar = false
 
     init() {
         // `Folders --export-icon out.png` renders the app icon and exits (used by build-app.sh).
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--export-icon"), i + 1 < args.count {
             MainActor.assumeIsolated { AppIconView.export(to: args[i + 1]) }
+            exit(0)
+        }
+        // `Folders --leftovers` prints what the cleaner would show (debug).
+        if args.contains("--leftovers") {
+            for l in LeftoverScanner.scan() {
+                print(l.size.bytes, "|", l.name, "|", l.places.map(\.url.lastPathComponent).joined(separator: ", "), "|", l.permissions.joined(separator: ","))
+            }
             exit(0)
         }
     }
@@ -27,27 +35,29 @@ struct FoldersApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {}
-            CommandMenu("Go") {
-                Button("Back") { browser.goBack() }.keyboardShortcut("[", modifiers: .command)
-                Button("Forward") { browser.goForward() }.keyboardShortcut("]", modifiers: .command)
-                Button("Enclosing Folder") { browser.goUp() }.keyboardShortcut(.upArrow, modifiers: .command)
+            CommandMenu("Aller") {
+                Button("Précédent") { browser.goBack() }.keyboardShortcut("[", modifiers: .command)
+                Button("Suivant") { browser.goForward() }.keyboardShortcut("]", modifiers: .command)
+                Button("Dossier parent") { browser.goUp() }.keyboardShortcut(.upArrow, modifiers: .command)
                 Divider()
-                Button("Home") { browser.go(FileManager.default.homeDirectoryForCurrentUser) }
+                Button("Départ") { browser.go(FileManager.default.homeDirectoryForCurrentUser) }
                     .keyboardShortcut("h", modifiers: [.command, .shift])
-                Button("Downloads") { browser.go(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
+                Button("Téléchargements") { browser.go(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
                     .keyboardShortcut("l", modifiers: [.command, .option])
                 Button("Applications") { browser.go(URL(fileURLWithPath: "/Applications")) }
                     .keyboardShortcut("a", modifiers: [.command, .shift])
                 Divider()
-                Button("Storage") { browser.screen = .storage }.keyboardShortcut("s", modifiers: [.command, .shift])
+                Button("Stockage") { browser.screen = .storage }.keyboardShortcut("s", modifiers: [.command, .shift])
             }
             CommandGroup(after: .toolbar) {
-                Button("as Icons") { browser.layout = .grid }.keyboardShortcut("1", modifiers: .command)
-                Button("as List") { browser.layout = .list }.keyboardShortcut("2", modifiers: .command)
+                Button("Par icônes") { browser.layout = .grid }.keyboardShortcut("1", modifiers: .command)
+                Button("Par liste") { browser.layout = .list }.keyboardShortcut("2", modifiers: .command)
                 Divider()
-                Button(browser.showInspector ? "Hide Inspector" : "Show Inspector") { browser.showInspector.toggle() }
+                Button(showPathBar ? "Masquer la barre du chemin" : "Afficher la barre du chemin") { showPathBar.toggle() }
+                    .keyboardShortcut("p", modifiers: [.command, .option])
+                Button(browser.showInspector ? "Masquer l'inspecteur" : "Afficher l'inspecteur") { browser.showInspector.toggle() }
                     .keyboardShortcut("i", modifiers: [.command, .option])
-                Button(browser.showHidden ? "Hide Hidden Files" : "Show Hidden Files") { browser.showHidden.toggle() }
+                Button(browser.showHidden ? "Masquer les fichiers cachés" : "Afficher les fichiers cachés") { browser.showHidden.toggle() }
                     .keyboardShortcut(".", modifiers: [.command, .shift])
             }
         }
@@ -80,17 +90,24 @@ struct RootView: View {
 
 struct BrowserScreen: View {
     @EnvironmentObject var b: Browser
+    @AppStorage("showPathBar") private var showPathBar = false
 
     var body: some View {
         VStack(spacing: 0) {
-            PathBar()
-            Divider()
+            if showPathBar || b.editingPath {
+                PathBar()
+                Divider()
+            }
             ContentArea()
             Divider()
             StatusBar()
         }
+        .background(
+            Button("") { b.editingPath = true }.keyboardShortcut("l", modifiers: .command).hidden()
+        )
+        .animation(.snappy(duration: 0.15), value: b.editingPath)
         .navigationTitle(b.title)
-        .searchable(text: $b.search, placement: .toolbar, prompt: "Search \(b.title)")
+        .searchable(text: $b.search, placement: .toolbar, prompt: "Rechercher dans « \(b.title) »")
         .toolbar { BrowserToolbar() }
         .inspector(isPresented: $b.showInspector) {
             InspectorView().inspectorColumnWidth(min: 260, ideal: 290, max: 360)

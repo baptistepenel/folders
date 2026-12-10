@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 import AppKit
 
-enum Grouping: String, CaseIterable { case none = "None", kind = "Kind", date = "Date" }
+enum Grouping: String, CaseIterable { case none = "Aucun", kind = "Type", date = "Date" }
 enum Layout: String { case grid, list }
 enum Screen: Hashable { case browse, storage }
 
@@ -37,6 +37,7 @@ final class Browser: ObservableObject {
     @Published var showInspector = true
     @Published var showHidden = false { didSet { reload() } }
     @Published var screen: Screen = .browse
+    @Published var editingPath = false
     @Published var selection: Set<URL> = []
     @Published var search = "" { didSet { recompute() } }
     @Published var openGroup: FileKind? = nil { didSet { recompute() } }
@@ -215,13 +216,13 @@ final class Browser: ObservableObject {
         let cal = Calendar.current
         let thisYear = cal.component(.year, from: .now)
         func bucket(_ d: Date) -> (Int, String) {
-            if cal.isDateInToday(d) { return (0, "Today") }
-            if cal.isDateInYesterday(d) { return (1, "Yesterday") }
+            if cal.isDateInToday(d) { return (0, "Aujourd'hui") }
+            if cal.isDateInYesterday(d) { return (1, "Hier") }
             let days = cal.dateComponents([.day], from: d, to: .now).day ?? 0
-            if days < 7 { return (2, "Previous 7 Days") }
-            if days < 30 { return (3, "Previous 30 Days") }
+            if days < 7 { return (2, "7 jours précédents") }
+            if days < 30 { return (3, "30 jours précédents") }
             let y = cal.component(.year, from: d)
-            if y == thisYear { return (4, "Earlier This Year") }
+            if y == thisYear { return (4, "Plus tôt cette année") }
             return (5 + thisYear - y, String(y))
         }
         var titles: [Int: String] = [:]
@@ -242,16 +243,16 @@ final class Browser: ObservableObject {
         }
         if !dupes.isEmpty {
             out.append(Suggestion(
-                title: "\(dupes.count) installer\(dupes.count > 1 ? "s" : "") · \(total(dupes).bytes)",
-                detail: dupes.count == 1 ? "\(dupes[0].name) is already installed." : "These apps are already installed.",
+                title: "\(dupes.count) installeur\(dupes.count > 1 ? "s" : "") · \(total(dupes).bytes)",
+                detail: dupes.count == 1 ? "\(dupes[0].name) est déjà installée." : "Ces apps sont déjà installées.",
                 urls: dupes.map(\.url)))
         }
         let cutoff = Date.now.addingTimeInterval(-90 * 86400)
         let old = items.filter { !$0.isDirectory && $0.size > 200_000_000 && $0.modified < cutoff }
         if !old.isEmpty {
             out.append(Suggestion(
-                title: "\(old.count) large file\(old.count > 1 ? "s" : "") · \(total(old).bytes)",
-                detail: "Over 200 MB and untouched for 3 months.", urls: old.map(\.url)))
+                title: "\(old.count) gros fichier\(old.count > 1 ? "s" : "") · \(total(old).bytes)",
+                detail: "Plus de 200 Mo, pas ouvert depuis 3 mois.", urls: old.map(\.url)))
         }
         return out
     }

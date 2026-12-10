@@ -12,9 +12,9 @@ struct SidebarView: View {
         return [
             (home.lastPathComponent, "house", home),
             ("Applications", "square.grid.3x3", URL(fileURLWithPath: "/Applications")),
-            ("Desktop", "menubar.dock.rectangle", home.appendingPathComponent("Desktop")),
+            ("Bureau", "menubar.dock.rectangle", home.appendingPathComponent("Desktop")),
             ("Documents", "doc", home.appendingPathComponent("Documents")),
-            ("Downloads", "arrow.down.circle", home.appendingPathComponent("Downloads")),
+            ("Téléchargements", "arrow.down.circle", home.appendingPathComponent("Downloads")),
         ]
     }
 
@@ -25,18 +25,18 @@ struct SidebarView: View {
 
     var body: some View {
         List {
-            Section("Favorites") {
+            Section("Favoris") {
                 ForEach(favorites, id: \.2) { name, icon, url in
                     SidebarRow(title: name, icon: icon, active: b.screen == .browse && b.current == url && b.openGroup == nil) { b.go(url) }
                 }
             }
-            Section("Locations") {
+            Section("Emplacements") {
                 SidebarRow(title: "Macintosh HD", icon: "internaldrive",
                            active: b.screen == .browse && b.current.path == "/") { b.go(URL(fileURLWithPath: "/")) }
                 ForEach(volumes, id: \.self) { v in
                     SidebarRow(title: v.lastPathComponent, icon: "externaldrive", active: b.screen == .browse && b.current == v) { b.go(v) }
                 }
-                SidebarRow(title: "Trash", icon: "trash", active: b.screen == .browse && b.current.lastPathComponent == ".Trash") {
+                SidebarRow(title: "Corbeille", icon: "trash", active: b.screen == .browse && b.current.lastPathComponent == ".Trash") {
                     b.go(fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash"))
                 }
             }
@@ -84,7 +84,7 @@ struct MachineFooter: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(s.machineName).font(.callout.weight(.medium)).lineLimit(1)
                     Bar(fraction: s.total > 0 ? Double(s.used) / Double(s.total) : 0, color: .brand, height: 4)
-                    Text("\(s.free.bytes) free").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    Text("\(s.free.bytes) libres").font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
             .padding(10)
@@ -94,7 +94,7 @@ struct MachineFooter: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 10).padding(.vertical, 10)
         .overlay(alignment: .top) { Divider() }
-        .help("Storage (⇧⌘S)")
+        .help("Stockage (⇧⌘S)")
         .onAppear { s.readVolume() }
     }
 }
@@ -107,33 +107,33 @@ struct BrowserToolbar: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
             ControlGroup {
-                Button { b.goBack() } label: { Label("Back", systemImage: "chevron.left") }
+                Button { b.goBack() } label: { Label("Précédent", systemImage: "chevron.left") }
                     .disabled(!b.canGoBack)
-                Button { b.goForward() } label: { Label("Forward", systemImage: "chevron.right") }
+                Button { b.goForward() } label: { Label("Suivant", systemImage: "chevron.right") }
                     .disabled(!b.canGoForward)
             }
             .controlGroupStyle(.navigation)
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Picker("View", selection: $b.layout) {
-                Label("Icons", systemImage: "square.grid.2x2").tag(Layout.grid)
-                Label("List", systemImage: "list.bullet").tag(Layout.list)
+            Picker("Présentation", selection: $b.layout) {
+                Label("Icônes", systemImage: "square.grid.2x2").tag(Layout.grid)
+                Label("Liste", systemImage: "list.bullet").tag(Layout.list)
             }
             .pickerStyle(.segmented)
-            .help("Change the item view")
+            .help("Changer la présentation")
 
             Menu {
-                Picker("Group By", selection: $b.grouping) {
+                Picker("Grouper par", selection: $b.grouping) {
                     ForEach(Grouping.allCases, id: \.self) { Text($0.rawValue) }
                 }
                 .pickerStyle(.inline)
             } label: {
-                Label("Group", systemImage: "square.grid.3x1.below.line.grid.1x2")
+                Label("Grouper", systemImage: "square.grid.3x1.below.line.grid.1x2")
             }
-            .help("Group items")
+            .help("Grouper les éléments")
 
             Button { b.showInspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.trailing") }
-                .help("Show or hide the storage inspector (⌥⌘I)")
+                .help("Afficher ou masquer l'inspecteur (⌥⌘I)")
         }
     }
 }
@@ -142,20 +142,20 @@ struct BrowserToolbar: ToolbarContent {
 
 struct PathBar: View {
     @EnvironmentObject var b: Browser
-    @State private var editing = false
     @State private var typed = ""
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 3) {
-            if editing {
+            if b.editingPath {
                 Image(systemName: "folder").foregroundStyle(Color.brand)
-                TextField("Go to folder", text: $typed)
+                TextField("Aller au dossier", text: $typed)
                     .textFieldStyle(.plain).font(.callout.monospaced())
                     .focused($focused)
-                    .onSubmit { b.goToTyped(typed); editing = false }
-                    .onExitCommand { editing = false }
-                    .onChange(of: focused) { _, f in if !f { editing = false } }
+                    .onSubmit { b.goToTyped(typed); b.editingPath = false }
+                    .onExitCommand { b.editingPath = false }
+                    .onChange(of: focused) { _, f in if !f { b.editingPath = false } }
+                    .onAppear { typed = b.current.path; focused = true }
             } else {
                 ForEach(Array(b.pathComponents.enumerated()), id: \.offset) { i, url in
                     if i > 0 { Image(systemName: "chevron.compact.right").font(.caption).foregroundStyle(.tertiary) }
@@ -175,16 +175,12 @@ struct PathBar: View {
                     Text(g.label).fontWeight(.semibold)
                 }
                 Spacer(minLength: 12)
-                Text("⌘L to type a path").font(.caption).foregroundStyle(.tertiary)
+                Text("⌘L pour taper un chemin").font(.caption).foregroundStyle(.tertiary)
             }
         }
         .font(.callout)
         .lineLimit(1)
         .padding(.horizontal, 14).frame(height: 32)
-        .background(
-            Button("") { typed = b.current.path; editing = true; focused = true }
-                .keyboardShortcut("l", modifiers: .command).hidden()
-        )
     }
 }
 
@@ -198,7 +194,7 @@ struct ContentArea: View {
             if b.loading && b.items.isEmpty {
                 ProgressView().controlSize(.small)
             } else if b.visible.isEmpty {
-                ContentUnavailableView(b.search.isEmpty ? "Empty Folder" : "No Results for “\(b.search)”",
+                ContentUnavailableView(b.search.isEmpty ? "Dossier vide" : "Aucun résultat pour « \(b.search) »",
                                        systemImage: b.search.isEmpty ? "folder" : "magnifyingglass")
             } else if b.layout == .list {
                 ListContent()
@@ -224,11 +220,11 @@ struct GridContent: View {
             switch b.grouping {
             case .kind where b.openGroup == nil:
                 if !b.folders.isEmpty {
-                    header("Folders", b.folders.count)
+                    header("Dossiers", b.folders.count)
                     grid { ForEach(b.folders) { FolderTile(item: $0) } }
                 }
                 if !b.kindStacks.isEmpty {
-                    header("By Kind", b.kindStacks.count)
+                    header("Par type", b.kindStacks.count)
                     grid {
                         ForEach(b.kindStacks, id: \.kind) { s in
                             StackTile(kind: s.kind, count: s.items.count, size: s.items.reduce(0) { $0 + $1.size }) {
@@ -335,7 +331,7 @@ struct FolderTile: View {
         let sel = b.selection.contains(item.url)
         VStack(spacing: 7) {
             FolderShape(color: FileKind.folder.color, symbol: "folder",
-                        top: "\(item.childCount ?? 0) item\(item.childCount == 1 ? "" : "s")",
+                        top: "\(item.childCount ?? 0) élément\((item.childCount ?? 0) > 1 ? "s" : "")",
                         bottom: b.folderSizes[item.url]?.bytes ?? "—")
                 .padding(4)
                 .background(sel ? Color.brandSoft.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -353,7 +349,7 @@ struct StackTile: View {
 
     var body: some View {
         VStack(spacing: 7) {
-            FolderShape(color: kind.color, symbol: kind.symbol, top: "\(count) file\(count > 1 ? "s" : "")", bottom: size.bytes)
+            FolderShape(color: kind.color, symbol: kind.symbol, top: "\(count) fichier\(count > 1 ? "s" : "")", bottom: size.bytes)
                 .padding(4)
             TileLabel(text: kind.label, selected: false)
         }
@@ -415,14 +411,14 @@ struct ItemMenu: View {
     private var targets: [URL] { b.selection.contains(item.url) ? Array(b.selection) : [item.url] }
 
     var body: some View {
-        Button("Open") { b.open(item) }
-        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(targets) }
-        Button("Copy Path") {
+        Button("Ouvrir") { b.open(item) }
+        Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting(targets) }
+        Button("Copier le chemin") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(targets.map(\.path).joined(separator: "\n"), forType: .string)
         }
         Divider()
-        Button("Move to Trash") { b.trash(targets) }
+        Button("Mettre à la corbeille") { b.trash(targets) }
     }
 }
 
@@ -449,10 +445,10 @@ struct ListContent: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                head("Name", .name).frame(maxWidth: .infinity, alignment: .leading)
-                head("Date Modified", .date).frame(width: 170, alignment: .leading)
-                head("Size", .size).frame(width: 80, alignment: .trailing)
-                head("Kind", .kind).frame(width: 100, alignment: .leading).padding(.leading, 16)
+                head("Nom", .name).frame(maxWidth: .infinity, alignment: .leading)
+                head("Date de modification", .date).frame(width: 170, alignment: .leading)
+                head("Taille", .size).frame(width: 80, alignment: .trailing)
+                head("Type", .kind).frame(width: 100, alignment: .leading).padding(.leading, 16)
             }
             .padding(.horizontal, 14).frame(height: 26)
             .overlay(alignment: .bottom) { Divider() }
@@ -521,9 +517,9 @@ struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Text("\(b.visible.count) item\(b.visible.count == 1 ? "" : "s")")
-            if !b.selection.isEmpty { Text("· \(b.selection.count) selected") }
-            Text("· \(s.free.bytes) available")
+            Text("\(b.visible.count) élément\(b.visible.count > 1 ? "s" : "")")
+            if !b.selection.isEmpty { Text("· \(b.selection.count) sélectionné\(b.selection.count > 1 ? "s" : "")") }
+            Text("· \(s.free.bytes) disponibles")
             Spacer()
             if b.loading { ProgressView().controlSize(.mini) }
         }

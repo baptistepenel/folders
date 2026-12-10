@@ -20,13 +20,13 @@ struct InspectorView: View {
                     Text(b.current.lastPathComponent).font(.title3.weight(.semibold))
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(b.totalSize.bytes).font(.system(size: 28, weight: .bold))
-                        Text("in all").foregroundStyle(.secondary)
+                        Text("au total").foregroundStyle(.secondary)
                     }
-                    Text("\(folderCount) folders · \(looseCount) loose files").foregroundStyle(.secondary)
+                    Text("\(folderCount) dossier\(folderCount > 1 ? "s" : "") · \(looseCount) fichier\(looseCount > 1 ? "s" : "") en vrac").foregroundStyle(.secondary)
                 }
 
                 if !stats.isEmpty {
-                    sectionTitle("What takes the space")
+                    sectionTitle("Ce qui prend de la place")
                     VStack(spacing: 12) {
                         ForEach(showAll ? stats : Array(stats.prefix(5))) { s in
                             VStack(spacing: 5) {
@@ -40,7 +40,7 @@ struct InspectorView: View {
                             }
                         }
                         if stats.count > 5 {
-                            Button(showAll ? "Show less" : "and \(stats.count - 5) more") { showAll.toggle() }
+                            Button(showAll ? "Afficher moins" : "et \(stats.count - 5) autres") { showAll.toggle() }
                                 .buttonStyle(.plain).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -54,8 +54,8 @@ struct InspectorView: View {
                             Text(s.title).font(.headline)
                             Text(s.detail).foregroundStyle(.secondary).font(.callout)
                             HStack {
-                                Button("Move to Trash") { b.trash(s.urls) }
-                                Button("Show") { b.selection = Set(s.urls) }.buttonStyle(.borderless)
+                                Button("Mettre à la corbeille") { b.trash(s.urls) }
+                                Button("Afficher") { b.selection = Set(s.urls) }.buttonStyle(.borderless)
                             }
                         }
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -65,13 +65,13 @@ struct InspectorView: View {
 
                 if looseCount > 0 {
                     Button { confirmTidy = true } label: {
-                        Text("Tidy \(b.current.lastPathComponent)…").frame(maxWidth: .infinity)
+                        Text("Ranger « \(b.title) »…").frame(maxWidth: .infinity)
                     }
                     .controlSize(.large).buttonStyle(.borderedProminent).tint(Color.brand)
-                    .confirmationDialog("Sort \(looseCount) loose files into folders by kind?", isPresented: $confirmTidy) {
-                        Button("Tidy") { b.tidy() }
+                    .confirmationDialog("Ranger \(looseCount) fichiers en vrac dans des dossiers par type ?", isPresented: $confirmTidy) {
+                        Button("Ranger") { b.tidy() }
                     } message: {
-                        Text("Files move into Videos, Images, PDFs… inside this folder. Nothing is deleted.")
+                        Text("Les fichiers vont dans Vidéos, Images, PDF… à l'intérieur de ce dossier. Rien n'est supprimé.")
                     }
                 }
             }
@@ -108,6 +108,7 @@ struct StorageView: View {
     @State private var pending: StorageBucket?
     @State private var reviewing: StorageBucket?
     @State private var confirmEmptyTrash = false
+    @State private var showLeftovers = false
 
     var body: some View {
         ScrollView {
@@ -124,27 +125,27 @@ struct StorageView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .navigationTitle(s.machineName)
-        .navigationSubtitle("\(s.free.bytes) available of \(s.total.bytes)")
+        .navigationSubtitle("\(s.free.bytes) disponibles sur \(s.total.bytes)")
         .onAppear { if s.buckets.isEmpty { s.scan() } }
         .toolbar {
             Button { s.scan() } label: { Image(systemName: "arrow.clockwise") }.disabled(s.scanning)
         }
-        .confirmationDialog(pending.map { "Move \($0.size.bytes) of \($0.title.lowercased()) to the Trash?" } ?? "",
+        .confirmationDialog(pending.map { "Mettre \($0.size.bytes) de \($0.title.lowercased()) à la corbeille ?" } ?? "",
                             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
-            Button("Move to Trash") { if let p = pending { s.clear(p) }; pending = nil }
-        } message: { Text("Apps rebuild these files when they need them. You can restore from the Trash.") }
-        .confirmationDialog("Empty the Trash? This can't be undone.", isPresented: $confirmEmptyTrash) {
-            Button("Empty Trash", role: .destructive) { s.emptyTrash() }
+            Button("Mettre à la corbeille") { if let p = pending { s.clear(p) }; pending = nil }
+        } message: { Text("Les apps recréent ces fichiers quand elles en ont besoin. Récupérables dans la Corbeille.") }
+        .confirmationDialog("Vider la corbeille ? C'est définitif.", isPresented: $confirmEmptyTrash) {
+            Button("Vider la corbeille", role: .destructive) { s.emptyTrash() }
         }
-        .sheet(item: $reviewing) { ReviewSheet(bucket: $0) }
+        .sheet(isPresented: $showLeftovers, onDismiss: { s.scan() }) { LeftoversSheet() }
     }
 
     private var fdaBanner: some View {
         HStack {
             Image(systemName: "lock.shield").foregroundStyle(.orange)
-            Text("Grant Full Disk Access for complete numbers.")
+            Text("Autorisez l'accès complet au disque pour des chiffres exacts.")
             Spacer()
-            Button("Open Settings") {
+            Button("Ouvrir les Réglages") {
                 NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
             }
         }
@@ -155,7 +156,7 @@ struct StorageView: View {
         let accounted = s.buckets.reduce(0) { $0 + $1.size }
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Storage").font(.headline)
+                Text("Stockage").font(.headline)
                 Spacer()
                 Text("\(s.used.bytes) of \(s.total.bytes) used").foregroundStyle(.secondary)
             }
@@ -170,9 +171,9 @@ struct StorageView: View {
             }
             .frame(height: 14)
             HStack(spacing: 18) {
-                legend(Color.primary.opacity(0.75), "Your files & apps", s.used - accounted)
-                legend(.brand, "Hidden system data", accounted)
-                legend(Color.secondary.opacity(0.3), "Free", s.free)
+                legend(Color.primary.opacity(0.75), "Vos fichiers et apps", s.used - accounted)
+                legend(.brand, "Données système cachées", accounted)
+                legend(Color.secondary.opacity(0.3), "Libre", s.free)
             }
             .font(.callout)
         }
@@ -192,18 +193,18 @@ struct StorageView: View {
         let maxSize = max(s.buckets.first?.size ?? 1, 1)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("What's really in there").foregroundStyle(Color.brand)
+                Text("Ce qu'il y a vraiment dedans").foregroundStyle(Color.brand)
                 Spacer()
-                if s.scanning { ProgressView().controlSize(.small); Text("Scanning…").foregroundStyle(.secondary) }
+                if s.scanning { ProgressView().controlSize(.small); Text("Analyse…").foregroundStyle(.secondary) }
             }
             .padding(.bottom, 14)
 
             if !s.snapshots.isEmpty {
                 Divider()
-                row(title: "Local snapshots",
-                    detail: "\(s.snapshots.count) Time Machine snapshot\(s.snapshots.count > 1 ? "s" : "") kept on your Mac until it needs the room.",
+                row(title: "Instantanés locaux",
+                    detail: "\(s.snapshots.count) sauvegarde\(s.snapshots.count > 1 ? "s" : "") Time Machine gardée\(s.snapshots.count > 1 ? "s" : "") sur le Mac jusqu'à ce qu'il manque de place.",
                     fraction: nil, color: .brand, size: nil) {
-                    Button("Thin now") { s.thinSnapshots() }.buttonStyle(Pill(tint: .brand, filled: true))
+                    Button("Alléger") { s.thinSnapshots() }.buttonStyle(Pill(tint: .brand, filled: true))
                 }
             }
 
@@ -216,7 +217,7 @@ struct StorageView: View {
                         Button(bk.verdict.rawValue) { pending = bk }.buttonStyle(Pill(tint: .brand, filled: true))
                     case .review:
                         Button(bk.verdict.rawValue) {
-                            if bk.id == "trash" { confirmEmptyTrash = true } else { reviewing = bk }
+                            if bk.id == "trash" { confirmEmptyTrash = true } else { showLeftovers = true }
                         }.buttonStyle(Pill(tint: .primary, filled: false))
                     case .auto, .restart:
                         Text(bk.verdict.rawValue).modifier(PillLabel(tint: .secondary, filled: false))
@@ -243,43 +244,10 @@ struct StorageView: View {
     private var footer: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(s.reclaimable.bytes).font(.system(size: 44, weight: .regular, design: .serif))
-            Text("safe to clear, sent to the Trash so you can undo.").foregroundStyle(.secondary)
+            Text("supprimables sans risque, envoyés à la Corbeille pour pouvoir annuler.").foregroundStyle(.secondary)
             Spacer()
             if let e = s.lastError { Text(e).foregroundStyle(.red).font(.caption) }
         }
-    }
-}
-
-struct ReviewSheet: View {
-    @EnvironmentObject var s: StorageModel
-    @Environment(\.dismiss) var dismiss
-    let bucket: StorageBucket
-    @State private var picked: Set<URL> = []
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(bucket.title).font(.title2.weight(.semibold))
-            Text("No installed app matches these folders. Check before removing — some belong to command-line tools.")
-                .foregroundStyle(.secondary)
-            Table(bucket.entries, selection: $picked) {
-                TableColumn("Folder") { Text($0.name) }
-                TableColumn("Last modified") { Text($0.modified, format: .dateTime.day().month().year()) }.width(120)
-                TableColumn("Size") { Text($0.size.bytes).monospacedDigit() }.width(80)
-            }
-            .contextMenu(forSelectionType: URL.self) { urls in
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(Array(urls)) }
-            }
-            .frame(minHeight: 320)
-            HStack {
-                Text("\(bucket.entries.filter { picked.contains($0.url) }.reduce(0) { $0 + $1.size }.bytes) selected")
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Move to Trash") { s.recycle(Array(picked)); dismiss() }
-                    .disabled(picked.isEmpty).buttonStyle(.borderedProminent)
-            }
-        }
-        .padding(24).frame(width: 640)
     }
 }
 

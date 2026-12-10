@@ -4,7 +4,7 @@ import AppKit
 import IOKit
 
 enum Verdict: String {
-    case safe = "Safe to clear", review = "Review", auto = "Clears itself", restart = "Clears on restart"
+    case safe = "Supprimable", review = "À vérifier", auto = "Se vide seul", restart = "Se vide au redémarrage"
 }
 
 struct StorageBucket: Identifiable {
@@ -58,7 +58,7 @@ final class StorageModel: ObservableObject {
             let name = String(decoding: data.prefix { $0 != 0 }, as: UTF8.self)
             return String(name.split(separator: "(").first ?? Substring(name)).trimmingCharacters(in: .whitespaces)
         }
-        return Host.current().localizedName ?? "This Mac"
+        return Host.current().localizedName ?? "Ce Mac"
     }()
 
     func readVolume() {
@@ -90,17 +90,6 @@ final class StorageModel: ObservableObject {
         let logTargets = existing([h("Library/Logs")])
         let trash = existing([h(".Trash")])
 
-        // App Support: flag folders that don't match any installed app.
-        let installed = installedAppKeys()
-        let support = FileLoader.list(h("Library/Application Support"), showHidden: false)
-            .filter(\.isDirectory)
-            .map { item -> FileItem in
-                FileItem(url: item.url, name: item.name, isDirectory: true, isPackage: false, kind: .folder,
-                         size: FileLoader.deepSize(item.url), modified: item.modified, childCount: item.childCount)
-            }
-        let orphans = support.filter { !matches($0.name, installed) && !systemOwned($0.name) && $0.size > 1_000_000 }
-            .sorted { $0.size > $1.size }
-
         let purgeable: Int64 = {
             let v = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
             return max(0, (v?.volumeAvailableCapacityForImportantUsage ?? 0) - Int64(v?.volumeAvailableCapacity ?? 0))
@@ -115,19 +104,19 @@ final class StorageModel: ObservableObject {
         }()
 
         return [
-            StorageBucket(id: "dev", title: "Developer caches", detail: "Xcode, simulators and package caches. Rebuilt on demand.",
+            StorageBucket(id: "dev", title: "Caches développeur", detail: "Xcode, simulateurs, npm, Homebrew… Recréés au besoin.",
                           verdict: .safe, size: sum(devTargets), targets: devTargets),
-            StorageBucket(id: "caches", title: "App caches", detail: "Temporary data apps keep to load faster. Rebuilt on demand.",
+            StorageBucket(id: "caches", title: "Caches des apps", detail: "Fichiers temporaires pour charger plus vite. Recréés au besoin.",
                           verdict: .safe, size: sum(cacheTargets), targets: cacheTargets),
-            StorageBucket(id: "support", title: "Leftover app data", detail: "Application Support folders with no matching installed app.",
-                          verdict: .review, size: orphans.reduce(0) { $0 + $1.size }, entries: orphans),
-            StorageBucket(id: "logs", title: "Logs", detail: "Diagnostic files apps write. Nobody reads them.",
+            StorageBucket(id: "support", title: "Restes d'apps supprimées", detail: "Données, réglages et autorisations d'apps désinstallées.",
+                          verdict: .review, size: LeftoverScanner.scan().reduce(0) { $0 + $1.size }),
+            StorageBucket(id: "logs", title: "Journaux", detail: "Fichiers de diagnostic que personne ne lit.",
                           verdict: .safe, size: sum(logTargets), targets: logTargets),
-            StorageBucket(id: "trash", title: "Trash", detail: "Already deleted, still taking space.",
+            StorageBucket(id: "trash", title: "Corbeille", detail: "Déjà supprimé, mais prend encore de la place.",
                           verdict: .review, size: sum(trash)),
-            StorageBucket(id: "purgeable", title: "Purgeable space", detail: "Space macOS frees on its own when something needs it.",
+            StorageBucket(id: "purgeable", title: "Espace purgeable", detail: "macOS le libère tout seul quand il en a besoin.",
                           verdict: .auto, size: purgeable),
-            StorageBucket(id: "swap", title: "Swap files", detail: "Virtual memory. Shrinks after a restart.",
+            StorageBucket(id: "swap", title: "Fichiers d'échange", detail: "Mémoire virtuelle. Diminue après un redémarrage.",
                           verdict: .restart, size: swap),
         ].filter { $0.size > 0 }.sorted { $0.size > $1.size }
     }
