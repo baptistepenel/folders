@@ -326,15 +326,7 @@ struct GridContent: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 14, pinnedViews: []) {
-            let files = b.visible.filter { !$0.isBrowsable }
-            if !b.folders.isEmpty {
-                header(tr("Dossiers"), b.folders.count)
-                grid { ForEach(b.folders) { FolderTile(item: $0) } }
-            }
-            if !files.isEmpty {
-                header(tr("Fichiers"), files.count)
-                grid { ForEach(files) { FileTile(item: $0) } }
-            }
+            grid { ForEach(b.visible) { tile($0) } }
         }
     }
 
