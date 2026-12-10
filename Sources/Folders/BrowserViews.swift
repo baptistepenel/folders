@@ -238,6 +238,16 @@ struct BrowserToolbar: ToolbarContent {
             .pickerStyle(.segmented)
             .help(tr("Changer la présentation"))
 
+            Menu {
+                Picker(tr("Trier par"), selection: $b.sortKey) {
+                    ForEach(SortKey.allCases, id: \.self) { Text(tr($0.rawValue)) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label(tr("Trier par"), systemImage: "arrow.up.arrow.down")
+            }
+            .help(tr("Trier les éléments"))
+
 
             Button { b.showInspector.toggle() } label: { Label("Inspector", systemImage: "sidebar.trailing") }
                 .help(tr("Afficher ou masquer l'inspecteur (⌥⌘I)"))

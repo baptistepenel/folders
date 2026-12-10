@@ -3,6 +3,12 @@ import SwiftUI
 import AppKit
 
 enum Grouping: String, CaseIterable { case none = "Aucun", date = "Date" }
+
+/// Finder's "Trier par" options.
+enum SortKey: String, CaseIterable {
+    case name = "Nom", kind = "Type", opened = "Date de dernière ouverture", added = "Date de l'ajout",
+         modified = "Date de modification", created = "Date de création", size = "Taille"
+}
 enum Layout: String { case grid, list, columns }
 enum Screen: Hashable { case browse, storage }
 
@@ -35,6 +41,9 @@ final class Browser: ObservableObject {
     @Published var grouping: Grouping = .none { didSet { recompute() } }
     @Published var layout: Layout = Layout(rawValue: UserDefaults.standard.string(forKey: "layout") ?? "") ?? .grid {
         didSet { UserDefaults.standard.set(layout.rawValue, forKey: "layout") }
+    }
+    @Published var sortKey: SortKey = SortKey(rawValue: UserDefaults.standard.string(forKey: "sortKey") ?? "") ?? .name {
+        didSet { UserDefaults.standard.set(sortKey.rawValue, forKey: "sortKey"); recompute() }
     }
     @Published var showInspector = true
     @Published var showHidden = false { didSet { reload() } }
@@ -205,6 +214,7 @@ final class Browser: ObservableObject {
     private func applySizes(_ chunk: [URL: Int64], for dir: URL) {
         guard dir == current else { return }
         folderSizes.merge(chunk) { $1 }
+        if sortKey == .size { recompute() }
         recomputeStats()
     }
 
@@ -280,7 +290,17 @@ final class Browser: ObservableObject {
     private func recompute() {
         let base = search.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(search) }
         let scoped = openGroup.map { g in base.filter { $0.kind == g && !$0.isBrowsable } } ?? base
-        visible = scoped.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let byName: (FileItem, FileItem) -> Bool = { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        // Dates and sizes: newest / largest first, like Finder.
+        switch sortKey {
+        case .name: visible = scoped.sorted(by: byName)
+        case .kind: visible = scoped.sorted { $0.kind.label == $1.kind.label ? byName($0, $1) : $0.kind.label < $1.kind.label }
+        case .opened: visible = scoped.sorted { $0.opened > $1.opened }
+        case .added: visible = scoped.sorted { $0.added > $1.added }
+        case .modified: visible = scoped.sorted { $0.modified > $1.modified }
+        case .created: visible = scoped.sorted { $0.created > $1.created }
+        case .size: visible = scoped.sorted { (size(of: $0) ?? 0) > (size(of: $1) ?? 0) }
+        }
         folders = visible.filter(\.isBrowsable)
         let loose = visible.filter { !$0.isBrowsable }
         kindStacks = Dictionary(grouping: loose, by: \.kind)

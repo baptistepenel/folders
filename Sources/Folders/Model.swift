@@ -86,6 +86,9 @@ struct FileItem: Identifiable, Hashable {
     let kind: FileKind
     let size: Int64          // logical size for files; filled lazily for folders
     let modified: Date
+    var created: Date = .distantPast
+    var added: Date = .distantPast
+    var opened: Date = .distantPast
     let childCount: Int?
 
     var id: URL { url }
@@ -98,6 +101,7 @@ enum FileLoader {
     static let keys: [URLResourceKey] = [
         .isDirectoryKey, .isPackageKey, .totalFileAllocatedSizeKey, .fileSizeKey,
         .contentModificationDateKey, .isHiddenKey,
+        .creationDateKey, .addedToDirectoryDateKey, .contentAccessDateKey,
     ]
 
     static func list(_ dir: URL, showHidden: Bool) -> [FileItem] {
@@ -114,13 +118,17 @@ enum FileLoader {
         if isDir && !isPkg {
             count = (try? FileManager.default.contentsOfDirectory(atPath: url.path))?.filter { !$0.hasPrefix(".") }.count
         }
-        return FileItem(
+        var f = FileItem(
             url: url, name: url.lastPathComponent, isDirectory: isDir, isPackage: isPkg,
             kind: FileKind.classify(url, isDirectory: isDir),
             size: Int64(v.totalFileAllocatedSize ?? v.fileSize ?? 0),
             modified: v.contentModificationDate ?? .distantPast,
             childCount: count
         )
+        f.created = v.creationDate ?? .distantPast
+        f.added = v.addedToDirectoryDate ?? f.created
+        f.opened = v.contentAccessDate ?? .distantPast
+        return f
     }
 
     /// Recursive allocated size. Cheap enough for typical folders; cancellable.
